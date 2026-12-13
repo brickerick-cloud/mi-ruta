@@ -598,7 +598,8 @@ function aplicarRepo() {
 function cuentas(pkPagables, pkIncid, gasoil) {
   const base = pkPagables + pkIncid <= CFG.minPago ? CFG.minPago : pkPagables;
   const ingreso = base * CFG.tarifa, alq = CFG.alquiler / CFG.diasAlq, coste = gasoil + alq;
-  return { base, ingreso, alq, coste, neto: ingreso - coste, costePk: coste / Math.max(1, pkPagables), netoPk: (ingreso - coste) / Math.max(1, pkPagables), minimo: base !== pkPagables };
+  // por paquete PAGADO: coste + ganancia = tarifa (1,50 €)
+  return { base, ingreso, alq, coste, neto: ingreso - coste, costePk: coste / Math.max(1, base), netoPk: (ingreso - coste) / Math.max(1, base), minimo: base !== pkPagables };
 }
 function showPlan() {
   const p = RUTA.plan; if (!p) { calcPlan(true); return; }
@@ -618,7 +619,7 @@ function showPlan() {
       <tr><td>Gasoil (${num(p.litros)} L × ${num(CFG.precio, 3)} €${CFG.modoGas === 'dia' ? ', tu consumo real por día' : ''})</td><td class="r">− ${num(p.eur, 2)} €</td></tr>
       <tr><td>Alquiler furgoneta (${num(CFG.alquiler, 0)} € / ${CFG.diasAlq} días)</td><td class="r">− ${num(c.alq, 2)} €</td></tr>
       <tr><td><b>Te queda</b></td><td class="r"><b class="${c.neto < 0 ? 'bad' : 'good'}">${num(c.neto, 2)} €</b></td></tr>
-      <tr><td>Coste por paquete · ganancia por paquete</td><td class="r">${num(c.costePk, 2)} € · ${num(c.netoPk, 2)} €</td></tr>
+      <tr><td>Por paquete pagado: coste · ganancia</td><td class="r">${num(c.costePk, 2)} € · ${num(c.netoPk, 2)} €</td></tr>
     </tbody></table>`; })()}
     <table class="plan"><thead><tr><th>Pueblo</th><th>Desde el anterior</th><th>Paq.</th><th>Llegada</th></tr></thead><tbody>
     ${p.towns.map(t => `<tr><td>${esc(t.name)}</td><td class="${cls(t.hop)}">${fmtMin(t.hop)} · ${num(t.hopKm)} km</td><td>${t.pk}</td><td>${hhmm(new Date(t.llega))}</td></tr>`).join('')}
