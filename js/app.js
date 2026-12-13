@@ -477,13 +477,13 @@ $('#bMenu').onclick = () => {
     <button class="opt" data-m="punto">Añadir punto de recogida a la ruta</button>
     <button class="opt" data-m="fit">Ver todas las paradas en el mapa</button>
     <button class="opt" data-m="geo">Ubicar las paradas que faltan</button>
-    <label>Cargar o actualizar la base de direcciones (archivo .json que te paso)</label><input type="file" id="fBase" accept=".json,application/json">
+    <label>Cargar o actualizar la base de direcciones (archivo base.json o base.txt)</label><input type="file" id="fBase">
     <label>Clave de Claude para leer etiquetas mejor (opcional)</label><input id="kApi" type="password" value="${esc(CFG.apiKey)}" placeholder="sk-ant-…">
     <label><input type="checkbox" id="kVoz" ${CFG.voz ? 'checked' : ''} style="width:auto;min-height:0"> Indicaciones por voz</label>
     <label><input type="checkbox" id="kVolver" ${CFG.volver ? 'checked' : ''} style="width:auto;min-height:0"> Volver al punto de salida al terminar</label>
     <div class="row"><button data-m="saveCfg" class="pri">Guardar ajustes</button></div>
     <label>Copia de seguridad (todo lo guardado en el móvil)</label>
-    <div class="row"><button data-m="exp">Descargar copia</button><button data-m="impBtn">Restaurar copia</button></div><input type="file" id="fBak" accept=".json" class="hide">
+    <div class="row"><button data-m="exp">Descargar copia</button><button data-m="impBtn">Restaurar copia</button></div><input type="file" id="fBak" class="hide">
     <label>Nueva jornada</label><button class="opt" data-m="reset">Vaciar la ruta de hoy</button>`);
   $('#fBase').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
