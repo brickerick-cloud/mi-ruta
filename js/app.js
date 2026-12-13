@@ -14,7 +14,7 @@ let PUNTOS = [
   { dir: 'Avinguda Reial, 28', pob: 'Benigànim', cp: '46830' },
   { dir: 'Carrer del Rei, 11', pob: 'Montitxelvo', cp: '46842' }
 ];
-const DEF_CFG = { apiKey: '', voz: true, volver: false, inicio: '', minPaq: 3, consumo: 9, precio: 1.639, salto: 10, saltoMax: 15 };
+const DEF_CFG = { apiKey: '', voz: true, volver: false, inicio: '', minPaq: 3, consumo: 9, precio: 1.639, salto: 10, saltoMax: 15, naveTxt: '', naveLL: null, iniTxt: '', iniLL: null, volverNave: true, tarifa: 1.5, minPago: 80, alquiler: 550, diasAlq: 30 };
 
 // ---------- avisos ----------
 let toastT;
@@ -492,7 +492,7 @@ async function readWithOCR(canvas) {
 $('#bOpt').onclick = async () => {
   const pend = sorted().filter(s => s.estado !== 'ok' && !incOf(s) && ll(s));
   if (pend.length < 2) { toast('Necesito al menos 2 paradas ubicadas.'); return; }
-  const start = ME?.p || ll(pend[0]);
+  const start = CFG.iniLL || ME?.p || ll(pend[0]);
   toast('Planificando la ruta por pueblos…', 0);
   const { order } = await planRoute(pend, start, { salto: CFG.salto, saltoMax: CFG.saltoMax });
   const done = sorted().filter(s => s.estado === 'ok' || incOf(s)), sinUbicar = sorted().filter(s => s.estado !== 'ok' && !incOf(s) && !ll(s));
@@ -515,8 +515,14 @@ async function calcPlan(show) {
   const L = sorted().filter(s => s.estado !== 'ok' && !incOf(s) && ll(s));
   if (!L.length) { toast('No hay paradas pendientes ubicadas.'); return; }
   toast('Calculando kilómetros y tiempos…', 0);
-  const start = ME?.p || RUTA.salida || ll(L[0]);
+  const start = CFG.iniLL || RUTA.salida || ME?.p || ll(L[0]);
   const lg = await legs([start, ...L.map(ll)]);
+  // tramos fijos: nave -> punto de inicio, y vuelta a la nave
+  let ida = null, vuelta = null;
+  if (CFG.naveLL) {
+    ida = (await legs([CFG.naveLL, start]))[0];
+    if (CFG.volverNave) vuelta = (await legs([ll(L[L.length - 1]), CFG.naveLL]))[0];
+  }
   let t = Date.now(), km = 0, drive = 0, serv = 0;
   const towns = [];
   L.forEach((s, i) => {
@@ -528,10 +534,18 @@ async function calcPlan(show) {
     else { last.n++; last.pk += Math.max(1, s.pk.length); last.sale = t; }
   });
   const totalPk = L.reduce((a, s) => a + Math.max(1, s.pk.length), 0);
+  const kmReparto = km, kmIda = ida?.km || 0, kmVuelta = vuelta?.km || 0;
+  km += kmIda + kmVuelta; drive += (ida?.min || 0) + (vuelta?.min || 0); t += (vuelta?.min || 0) * 60000;
   const litros = km * CFG.consumo / 100, eur = litros * CFG.precio;
-  RUTA.plan = { km, drive, serv, fin: t, litros, eur, pk: totalPk, paradas: L.length, towns, aprox: lg.some(x => x.aprox), hecho: Date.now() };
+  RUTA.plan = { km, kmReparto, kmIda, kmVuelta, drive, serv, fin: t, litros, eur, pk: totalPk, paradas: L.length, towns, aprox: lg.some(x => x.aprox), hecho: Date.now() };
   saveStops(); render(); $('#toast').classList.add('hide');
   if (show) showPlan();
+}
+// Cuentas del día: cobro por paquete (mínimo garantizado), alquiler prorrateado y gasoil
+function cuentas(pkPagables, pkIncid, gasoil) {
+  const base = pkPagables + pkIncid <= CFG.minPago ? CFG.minPago : pkPagables;
+  const ingreso = base * CFG.tarifa, alq = CFG.alquiler / CFG.diasAlq, coste = gasoil + alq;
+  return { base, ingreso, alq, coste, neto: ingreso - coste, costePk: coste / Math.max(1, pkPagables), netoPk: (ingreso - coste) / Math.max(1, pkPagables), minimo: base !== pkPagables };
 }
 function showPlan() {
   const p = RUTA.plan; if (!p) { calcPlan(true); return; }
@@ -543,7 +557,16 @@ function showPlan() {
       <div><b>${hhmm(new Date(p.fin))}</b><span>fin aprox.</span></div>
       <div><b>${num(p.litros)} L</b><span>gasoil · ${num(p.eur, 2)} €</span></div>
     </div>
-    <p class="mut">${p.paradas} paradas · ${p.pk} paquetes · conducción ${fmtMin(p.drive)} · entregas ${fmtMin(p.serv)} (${CFG.minPaq} min/paquete) · gasoil ${num(p.eur / Math.max(1, p.pk), 3)} € por paquete${p.aprox ? ' · algunos tramos estimados sin conexión' : ''}</p>
+    <p class="mut">${p.paradas} paradas · ${p.pk} paquetes · conducción ${fmtMin(p.drive)} · entregas ${fmtMin(p.serv)} (${CFG.minPaq} min/paquete)${p.aprox ? ' · algunos tramos estimados sin conexión' : ''}</p>
+    ${p.kmIda || p.kmVuelta ? `<p class="mut">Km: nave → inicio ${num(p.kmIda)} · reparto ${num(p.kmReparto)}${p.kmVuelta ? ' · vuelta a la nave ' + num(p.kmVuelta) : ''}</p>` : `<p class="mut">Sin nave configurada: solo cuenta los km del reparto. Configúrala en ☰ → Mi jornada.</p>`}
+    ${(() => { const c = cuentas(p.pk, 0, p.eur); return `<h3>Cuentas estimadas del día</h3>
+    <table class="plan"><tbody>
+      <tr><td>Cobro (${c.base} paq. × ${num(CFG.tarifa, 2)} €)${c.minimo ? ' · mínimo garantizado' : ''}</td><td class="r"><b>${num(c.ingreso, 2)} €</b></td></tr>
+      <tr><td>Gasoil (${num(p.litros)} L × ${num(CFG.precio, 3)} €)</td><td class="r">− ${num(p.eur, 2)} €</td></tr>
+      <tr><td>Alquiler furgoneta (${num(CFG.alquiler, 0)} € / ${CFG.diasAlq} días)</td><td class="r">− ${num(c.alq, 2)} €</td></tr>
+      <tr><td><b>Te queda</b></td><td class="r"><b class="${c.neto < 0 ? 'bad' : 'good'}">${num(c.neto, 2)} €</b></td></tr>
+      <tr><td>Coste por paquete · ganancia por paquete</td><td class="r">${num(c.costePk, 2)} € · ${num(c.netoPk, 2)} €</td></tr>
+    </tbody></table>`; })()}
     <table class="plan"><thead><tr><th>Pueblo</th><th>Desde el anterior</th><th>Paq.</th><th>Llegada</th></tr></thead><tbody>
     ${p.towns.map(t => `<tr><td>${esc(t.name)}</td><td class="${cls(t.hop)}">${fmtMin(t.hop)} · ${num(t.hopKm)} km</td><td>${t.pk}</td><td>${hhmm(new Date(t.llega))}</td></tr>`).join('')}
     </tbody></table>
@@ -756,6 +779,18 @@ function showSummary() {
     ${man ? `<p>Reparto mañana: ${esc(man)}</p>` : ''}${pto ? `<p>Asignados a punto: ${esc(pto)}</p>` : ''}
     ${rec ? `<p>Recogidos para la nave: <b>${rec}</b></p>` : ''}
     ${rech ? `<p>Rechazados: ${esc(rech)}</p>` : ''}${cerr ? `<p>Cerrados: ${esc(cerr)}</p>` : ''}
+    ${(() => {
+      const ent = n.filter(s => s.estado === 'ok').reduce((a, s) => a + Math.max(1, s.pk.length), 0);
+      const inc = n.filter(s => incOf(s) && !s.estado?.startsWith('aus-p')).reduce((a, s) => a + Math.max(1, s.pk.length), 0);
+      const gas = RUTA.plan?.eur || 0, c = cuentas(ent, inc, gas);
+      return `<h3>Cuentas del día</h3><table class="plan"><tbody>
+        <tr><td>Paquetes entregados · con incidencia</td><td class="r">${ent} · ${inc}</td></tr>
+        <tr><td>Cobro${c.minimo ? ` (mínimo ${CFG.minPago} paq.)` : ''}</td><td class="r"><b>${num(c.ingreso, 2)} €</b></td></tr>
+        <tr><td>Gasoil${RUTA.plan ? ' (según el plan)' : ' (sin plan: optimiza para calcularlo)'}</td><td class="r">− ${num(gas, 2)} €</td></tr>
+        <tr><td>Alquiler furgoneta (día)</td><td class="r">− ${num(c.alq, 2)} €</td></tr>
+        <tr><td><b>Te queda</b></td><td class="r"><b class="${c.neto < 0 ? 'bad' : 'good'}">${num(c.neto, 2)} €</b></td></tr>
+      </tbody></table>`;
+    })()}
     ${esp ? `<p style="color:var(--inc);font-weight:700">Ausentes sin resolver: ${esc(esp)}</p>` : ''}
     <div class="row">${RUTA.estado === 'cerrada' ? '<button class="pri" id="sumNew">Crear nueva ruta</button>' : '<button class="warn" id="sumFin">Finalizar ruta</button>'}<button id="sumClose">Cerrar</button></div>`);
   $('#sumClose').onclick = closeModal;
@@ -778,6 +813,17 @@ $('#bMenu').onclick = () => {
     <button class="opt" data-m="geo">Ubicar las paradas que faltan</button>
     <button class="opt" data-m="corrC">Marcar calle cortada en el mapa (${CORR.filter(c => c.tipo === 'cortada').length} guardadas)</button>
     <button class="opt" data-m="corrS">Marcar sentido contrario en el mapa (${CORR.filter(c => c.tipo === 'contraria').length} guardados)</button>
+    <h3>Mi jornada</h3>
+    <label>Nave donde cargas (punto de partida del día)</label>
+    <div class="row" style="margin-top:0"><input id="kNave" value="${esc(CFG.naveTxt)}" placeholder="Dirección de la nave, pueblo"><button data-m="naveMe" style="flex:0 0 auto">Aquí</button></div>
+    <div class="mut">${CFG.naveLL ? 'Guardada ✓' : 'Sin guardar'}</div>
+    <label>Punto donde empiezas a repartir (ej.: Mercadona de Xàtiva)</label>
+    <div class="row" style="margin-top:0"><input id="kIni" value="${esc(CFG.iniTxt)}" placeholder="Dirección o lugar, pueblo"><button data-m="iniMe" style="flex:0 0 auto">Aquí</button></div>
+    <div class="mut">${CFG.iniLL ? 'Guardado ✓' : 'Sin guardar'}</div>
+    <label><input type="checkbox" id="kVNave" ${CFG.volverNave ? 'checked' : ''} style="width:auto;min-height:0"> Contar la vuelta a la nave al terminar</label>
+    <div class="row" style="margin-top:0"><div><label>Cobro €/paquete</label><input id="kTar" inputmode="decimal" value="${CFG.tarifa}"></div><div><label>Mínimo paquetes pagados</label><input id="kMinP" inputmode="numeric" value="${CFG.minPago}"></div></div>
+    <div class="row" style="margin-top:0"><div><label>Alquiler furgoneta €</label><input id="kAlq" inputmode="decimal" value="${CFG.alquiler}"></div><div><label>por cada (días)</label><input id="kDias" inputmode="numeric" value="${CFG.diasAlq}"></div></div>
+    <p class="mut">"Aquí" guarda tu posición GPS actual como ese punto. Pulsa Guardar ajustes al terminar.</p>
     <label>Cargar o actualizar la base de direcciones (archivo base.json o base.txt)</label><input type="file" id="fBase">
     <label>Clave de Claude para leer etiquetas mejor (opcional)</label><input id="kApi" type="password" value="${esc(CFG.apiKey)}" placeholder="sk-ant-…">
     <label><input type="checkbox" id="kVoz" ${CFG.voz ? 'checked' : ''} style="width:auto;min-height:0"> Indicaciones por voz</label>
@@ -812,9 +858,27 @@ $('#bMenu').onclick = () => {
       const n = (id, d) => { const v = parseFloat($(id).value.replace(',', '.')); return isFinite(v) && v > 0 ? v : d; };
       CFG.apiKey = $('#kApi').value.trim(); CFG.voz = $('#kVoz').checked; CFG.volver = $('#kVolver').checked;
       CFG.minPaq = n('#kMin', 3); CFG.consumo = n('#kCons', 9); CFG.precio = n('#kPre', 1.639); CFG.salto = n('#kS1', 10); CFG.saltoMax = n('#kS2', 15);
-      saveCfg(); toast('Ajustes guardados.'); closeModal(); if (RUTA.plan) calcPlan(false);
+      CFG.tarifa = n('#kTar', 1.5); CFG.minPago = n('#kMinP', 80); CFG.alquiler = n('#kAlq', 550); CFG.diasAlq = n('#kDias', 30); CFG.volverNave = $('#kVNave').checked;
+      const nv = $('#kNave').value.trim(), ini = $('#kIni').value.trim();
+      closeModal();
+      for (const [txt, key, llk, label] of [[nv, 'naveTxt', 'naveLL', 'la nave'], [ini, 'iniTxt', 'iniLL', 'el punto de inicio']]) {
+        if (txt === CFG[key]) continue;
+        CFG[key] = txt; CFG[llk] = null;
+        if (!txt) continue;
+        toast(`Buscando ${label}…`, 0);
+        const parts = txt.split(','); const pob = parts.length > 1 ? parts.pop().trim() : '';
+        const r = await geocode(parts.join(',').trim(), pob, '');
+        if (r) { CFG[llk] = [r.lon, r.lat]; toast(`Ubicado ${label}${r.approx ? ' (aproximado)' : ''}.`); }
+        else toast(`No encuentro ${label}. Ve allí y pulsa "Aquí" en ☰.`, 6000);
+      }
+      saveCfg(); if (!$('#toast').textContent.startsWith('No')) toast('Ajustes guardados.'); if (RUTA.plan) calcPlan(false);
     }
     else if (m === 'plan') { closeModal(); showPlan(); }
+    else if (m === 'naveMe' || m === 'iniMe') {
+      if (!ME) { toast('Todavía no tengo tu ubicación GPS.'); return; }
+      if (m === 'naveMe') { CFG.naveLL = ME.p; CFG.naveTxt = CFG.naveTxt || 'Mi nave'; } else { CFG.iniLL = ME.p; CFG.iniTxt = CFG.iniTxt || 'Punto de inicio'; }
+      saveCfg(); toast('Guardado con tu ubicación actual.'); closeModal(); $('#bMenu').click();
+    }
     else if (m === 'tabla') { closeModal(); tablaPueblos(); }
     else if (m === 'exp') {
       const blob = new Blob([JSON.stringify(await S.exportAll())], { type: 'application/json' });
