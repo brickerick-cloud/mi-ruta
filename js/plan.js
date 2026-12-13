@@ -35,12 +35,17 @@ export async function planRoute(stops, start, o = {}) {
   const cost = s => { let c = D[0][s[0]]; for (let i = 0; i < s.length - 1; i++) c += D[s[i]][s[i + 1]]; return c; };
   const maxHop = s => { let m = 0; for (let i = 0; i < s.length - 1; i++) m = Math.max(m, D[s[i]][s[i + 1]]); return m; };
   let best = seq, bc = cost(seq), bm = Math.max(maxHop(seq), MAX2);
-  for (let pass = 0, imp = true; imp && pass < 20; pass++) {
+  const accept = c2 => { const cc = cost(c2); if (cc < bc - 30 && maxHop(c2) <= bm) { best = c2; bc = cc; return true; } return false; };
+  for (let pass = 0, imp = true; imp && pass < 30; pass++) {
     imp = false;
-    for (let i = 0; i < best.length - 1; i++) for (let k = i + 1; k < best.length; k++) {
-      const c2 = [...best.slice(0, i), ...best.slice(i, k + 1).reverse(), ...best.slice(k + 1)];
-      const cc = cost(c2);
-      if (cc < bc - 30 && maxHop(c2) <= bm) { best = c2; bc = cc; imp = true; }
+    // invertir tramos
+    for (let i = 0; i < best.length - 1; i++) for (let k = i + 1; k < best.length; k++)
+      if (accept([...best.slice(0, i), ...best.slice(i, k + 1).reverse(), ...best.slice(k + 1)])) imp = true;
+    // mover un pueblo (o dos seguidos) a otro sitio: evita dejar pueblos pequeños "huérfanos" al final
+    for (let len = 1; len <= 2; len++) for (let i = 0; i + len <= best.length; i++) for (let j = 0; j <= best.length - len; j++) {
+      if (j === i) continue;
+      const rest = [...best.slice(0, i), ...best.slice(i + len)], seg = best.slice(i, i + len);
+      if (accept([...rest.slice(0, j), ...seg, ...rest.slice(j)])) imp = true;
     }
   }
   // 3) dentro de cada pueblo: entrar por el lado del pueblo anterior y salir hacia el siguiente
