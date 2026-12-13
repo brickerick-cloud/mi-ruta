@@ -63,7 +63,13 @@ textarea{padding:10px 12px}
 #navArrow{flex:none;width:52px;height:52px}#navArrow svg{width:52px;height:52px;fill:none;stroke:#fff;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
 #navDist{font-size:28px;font-weight:800;line-height:1}
 #navTxt{font-size:17px;margin-top:4px}
-#navCard{pointer-events:auto;position:absolute;left:0;right:0;bottom:0;background:var(--bg);border-radius:20px 20px 0 0;padding:14px 14px calc(14px + var(--sb));box-shadow:0 -4px 20px rgba(0,0,0,.25)}
+#navCard{pointer-events:auto;position:absolute;left:0;right:0;bottom:0;background:var(--bg);border-radius:20px 20px 0 0;padding:0 14px calc(14px + var(--sb));box-shadow:0 -4px 20px rgba(0,0,0,.25);transition:transform .2s}
+#navGrab{padding:10px 0 8px;display:grid;place-items:center;cursor:pointer;touch-action:none}#navGrab span{width:52px;height:6px;border-radius:3px;background:var(--line)}
+#navCard .row button{font-size:14px;padding:0 8px}
+#navCard.min .full,#navCard.min #navStop .mut,#navCard.min #navStop .w,#navCard.min #navStop .note{display:none}
+#navCard.min #navStop .pk{font-size:20px;display:inline}#navCard.min #navStop .d{display:inline;margin-left:8px;font-size:15px}
+.corr{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-size:18px;background:#fff;border:2px solid #c92a2a;box-shadow:0 2px 6px rgba(0,0,0,.3);cursor:pointer}
+.corr.contraria{border-color:#e8590c;color:#e8590c;font-weight:800}
 #navStop .pk{font-size:26px;font-weight:800;color:var(--acc)}
 #navStop .d{font-weight:700;font-size:17px}
 

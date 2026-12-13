@@ -36,6 +36,11 @@ export async function geocode(dir, pob, cp) {
       if (r) return { ...r, approx: i >= 3 || !r.exact };
     } catch (e) { if (i === 0) await sleep(1500); }
   }
+  // último recurso: el centro del pueblo (aproximado, para que entre en la ruta)
+  for (const t of [{ city: pob, postalcode: cp }, { city: pob }, { postalcode: cp }]) {
+    if (!t.city && !t.postalcode) continue;
+    try { const r = await nomi(t); if (r) return { ...r, approx: true, pueblo: true }; } catch (e) {}
+  }
   return null;
 }
 
@@ -90,11 +95,50 @@ export async function optimize(pts, back = false) {
   return best;
 }
 
-export async function route(from, to) {
-  const r = await fetch(`${OSRM}/route/v1/driving/${from.join(',')};${to.join(',')}?overview=full&geometries=geojson&steps=true`);
+const bearing = (a, b) => {
+  const t = Math.PI / 180, y = Math.sin((b[0] - a[0]) * t) * Math.cos(b[1] * t);
+  const x = Math.cos(a[1] * t) * Math.sin(b[1] * t) - Math.sin(a[1] * t) * Math.cos(b[1] * t) * Math.cos((b[0] - a[0]) * t);
+  return (Math.atan2(y, x) / t + 360) % 360;
+};
+// ¿pasa la ruta por alguna corrección? cortada: cualquier sentido; contraria: en el sentido prohibido
+export function hitsCorrection(coords, corr) {
+  for (const c of corr) {
+    const p = [c.lon, c.lat];
+    for (let i = 0; i < coords.length - 1; i++) {
+      if (distToLine(p, [coords[i], coords[i + 1]]) > 14) continue;
+      if (c.tipo === 'cortada') return c;
+      const b = bearing(coords[i], coords[i + 1]), d = Math.abs(((b - c.rumbo) + 540) % 360 - 180);
+      if (d < 60) return c;
+    }
+  }
+  return null;
+}
+export function bearingAt(coords, p) {
+  let best = 0, bd = Infinity;
+  for (let i = 0; i < coords.length - 1; i++) { const d = distToLine(p, [coords[i], coords[i + 1]]); if (d < bd) { bd = d; best = i; } }
+  return coords.length > 1 ? bearing(coords[best], coords[best + 1]) : 0;
+}
+// Ruta evitando las correcciones del repartidor (calles cortadas / sentido contrario)
+export async function route(from, to, corr = []) {
+  const r = await fetch(`${OSRM}/route/v1/driving/${from.join(',')};${to.join(',')}?overview=full&geometries=geojson&steps=true&alternatives=3`);
   const j = await r.json();
   if (j.code !== 'Ok') throw new Error('route');
-  return j.routes[0];
+  const ok = j.routes.find(rt => !hitsCorrection(rt.geometry.coordinates, corr));
+  if (ok) return { ...ok, avisos: ok === j.routes[0] ? 0 : 1 };
+  // ninguna alternativa la evita: forzamos un rodeo pasando por un punto desplazado
+  const c = hitsCorrection(j.routes[0].geometry.coordinates, corr);
+  for (const off of [[0.004, 0], [-0.004, 0], [0, 0.004], [0, -0.004]]) {
+    const via = [c.lon + off[0], c.lat + off[1]];
+    try {
+      const r2 = await fetch(`${OSRM}/route/v1/driving/${from.join(',')};${via.join(',')};${to.join(',')}?overview=full&geometries=geojson&steps=true`);
+      const j2 = await r2.json();
+      if (j2.code === 'Ok' && !hitsCorrection(j2.routes[0].geometry.coordinates, corr)) {
+        const rt = j2.routes[0]; rt.legs = [{ steps: rt.legs.flatMap(l => l.steps).filter((s, i, a) => !(s.maneuver.type === 'arrive' && i < a.length - 1)) }];
+        return { ...rt, avisos: 1 };
+      }
+    } catch (e) {}
+  }
+  return { ...j.routes[0], avisos: 2, choque: c };
 }
 
 // Instrucciones en castellano a partir de las maniobras de OSRM

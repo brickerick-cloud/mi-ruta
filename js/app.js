@@ -1,6 +1,6 @@
 import { Base, parseLine, parseLabelText, tnorm } from './match.js';
 import * as S from './store.js';
-import { geocode, optimize, route, instr, distToLine, hav, fmtDist } from './geo.js';
+import { geocode, optimize, route, instr, distToLine, hav, fmtDist, bearingAt } from './geo.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -8,7 +8,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const FECHA = S.hoy();
 const base = new Base();
 
-let STOPS = [], COORDS = {}, CONT = {}, CFG = {};
+let STOPS = [], COORDS = {}, CONT = {}, CFG = {}, CORR = [];
 let PUNTOS = [
   { dir: 'Avinguda Reial, 28', pob: 'Benigànim', cp: '46830' },
   { dir: 'Carrer del Rei, 11', pob: 'Montitxelvo', cp: '46842' }
@@ -32,6 +32,7 @@ const saveStops = () => S.set('ruta-' + FECHA, STOPS);
 const saveCoords = () => S.set('coords', COORDS);
 const saveCont = () => S.set('contactos', CONT);
 const saveCfg = () => S.set('cfg', CFG);
+const saveCorr = () => S.set('correcciones', CORR);
 const sorted = () => [...STOPS].sort((a, b) => (a.pos ?? 1e9) - (b.pos ?? 1e9) || a.t - b.t);
 const ll = s => (s.lat != null ? [s.lon, s.lat] : null);
 const nextPos = () => STOPS.reduce((m, s) => Math.max(m, s.pos || 0), 0) + 1;
@@ -62,7 +63,9 @@ function initMap() {
     map.addLayer({ id: 'nav', type: 'line', source: 'nav', paint: { 'line-color': '#0b8f55', 'line-width': 8 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
     drawMarkers(); fitAll();
   });
-  map.on('click', e => { if (fixing) finishFix([e.lngLat.lng, e.lngLat.lat]); });
+  map.on('click', e => { const p = [e.lngLat.lng, e.lngLat.lat]; if (fixing) finishFix(p); else if (marking) finishMark(p); });
+  map.on('dragstart', () => { if (NAV) { NAV.follow = false; $('#nRecenter').classList.add('pri'); } });
+  map.on('load', drawCorr);
 }
 function drawMarkers() {
   if (!map) return;
@@ -80,6 +83,44 @@ function drawMarkers() {
   });
   for (const id of Object.keys(MK)) if (!seen.has(id)) { MK[id].remove(); delete MK[id]; }
 }
+// ---------- correcciones de calles ----------
+let marking = null, CMK = [];
+function drawCorr() {
+  if (!map) return;
+  CMK.forEach(m => m.remove()); CMK = [];
+  CORR.forEach(c => {
+    const el = document.createElement('div'); el.className = 'corr ' + c.tipo;
+    el.textContent = c.tipo === 'cortada' ? '⛔' : '↯';
+    if (c.tipo === 'contraria') el.style.transform = `rotate(${c.rumbo}deg)`;
+    el.title = c.tipo === 'cortada' ? 'Calle cortada' : 'Sentido contrario';
+    el.addEventListener('click', ev => { ev.stopPropagation(); openCorr(c.id); });
+    CMK.push(new maplibregl.Marker({ element: el }).setLngLat([c.lon, c.lat]).addTo(map));
+  });
+}
+function startMark(tipo) {
+  marking = tipo; NAV && (NAV.follow = false);
+  $('#fixBanner').firstChild.textContent = tipo === 'cortada' ? 'Toca en el mapa la calle cortada ' : 'Toca la calle en el punto donde el sentido está mal ';
+  $('#fixBanner').classList.remove('hide'); setNavMin(true);
+}
+async function finishMark(p) {
+  const tipo = marking; marking = null; $('#fixBanner').classList.add('hide');
+  $('#fixBanner').firstChild.textContent = 'Toca en el mapa el sitio exacto de la parada ';
+  // sentido prohibido = el de la ruta que nos mandaba por ahí
+  const coords = NAV?.route?.geometry.coordinates;
+  const rumbo = coords ? bearingAt(coords, p) : 0;
+  CORR.push({ id: uid(), tipo, lon: p[0], lat: p[1], rumbo, fecha: FECHA });
+  saveCorr(); drawCorr();
+  toast(tipo === 'cortada' ? 'Calle cortada guardada. Recalculando…' : 'Sentido contrario guardado. Recalculando…');
+  if (NAV) calcNav();
+}
+function openCorr(id) {
+  const c = CORR.find(x => x.id === id); if (!c) return;
+  openModal(`<h2>${c.tipo === 'cortada' ? 'Calle cortada' : 'Sentido contrario'}</h2><p class="mut">Marcada el ${esc(c.fecha)}. La ruta la evita.</p>
+    <div class="row"><button class="warn" id="cDel">Quitar (ya está abierta / era correcto)</button></div><div class="row"><button id="cClose">Cerrar</button></div>`);
+  $('#cDel').onclick = () => { CORR = CORR.filter(x => x.id !== id); saveCorr(); drawCorr(); closeModal(); toast('Corrección quitada.'); if (NAV) calcNav(); };
+  $('#cClose').onclick = closeModal;
+}
+
 function fitAll() {
   const pts = STOPS.map(ll).filter(Boolean);
   if (!map || !pts.length) return;
@@ -129,8 +170,8 @@ async function runGeo() {
     const r = await geocode(s.dir, s.pob, s.cp);
     const cur = STOPS.find(x => x.id === id); if (!cur) continue;
     if (r) {
-      Object.assign(cur, { lat: r.lat, lon: r.lon, approx: r.approx });
-      if (cur.ck) { COORDS[cur.ck] = { lat: r.lat, lon: r.lon, approx: r.approx, fixed: false }; saveCoords(); }
+      Object.assign(cur, { lat: r.lat, lon: r.lon, approx: r.approx, pueblo: !!r.pueblo });
+      if (cur.ck && !r.pueblo) { COORDS[cur.ck] = { lat: r.lat, lon: r.lon, approx: r.approx, fixed: false }; saveCoords(); }
     } else cur.noGeo = true;
     saveStops(); render();
   }
@@ -147,11 +188,11 @@ function startFix(id) {
 function finishFix(p) {
   const s = STOPS.find(x => x.id === fixing); fixing = null; $('#fixBanner').classList.add('hide');
   if (!s) return;
-  Object.assign(s, { lon: p[0], lat: p[1], approx: false, noGeo: false });
+  Object.assign(s, { lon: p[0], lat: p[1], approx: false, noGeo: false, pueblo: false });
   if (s.ck) { COORDS[s.ck] = { lat: p[1], lon: p[0], fixed: true }; saveCoords(); }
   saveStops(); render(); toast('Ubicación guardada para siempre en esta dirección.');
 }
-$('#fixCancel').onclick = () => { fixing = null; $('#fixBanner').classList.add('hide'); };
+$('#fixCancel').onclick = () => { fixing = null; marking = null; $('#fixBanner').classList.add('hide'); };
 
 // ---------- lista ----------
 function stopHTML(s, i) {
@@ -160,7 +201,7 @@ function stopHTML(s, i) {
   return `<div class="st ${s.estado === 'ok' ? 'done' : ''} ${aus ? 'aus' : ''} ${s.tipo === 'punto' ? 'punto' : ''}" data-id="${esc(s.id)}">
     <div class="n">${i + 1}</div><div style="flex:1">
       <div class="pk">${esc(pkt)}</div>
-      <div class="d">${esc(s.dir)}${s.nueva ? '<span class="tag b">nueva</span>' : ''}${aus ? '<span class="tag">ausente</span>' : ''}${s.lat == null ? `<span class="tag g">${s.noGeo ? 'sin ubicar' : 'ubicando…'}</span>` : s.approx ? '<span class="tag g">aprox.</span>' : ''}</div>
+      <div class="d">${esc(s.dir)}${s.nueva ? '<span class="tag b">nueva</span>' : ''}${aus ? '<span class="tag">ausente</span>' : ''}${s.lat == null ? `<span class="tag g">${s.noGeo ? 'sin ubicar' : 'ubicando…'}</span>` : s.pueblo ? '<span class="tag">solo pueblo: fíjala</span>' : s.approx ? '<span class="tag g">aprox.</span>' : ''}</div>
       <div class="mut">${esc(s.pob)}${s.neg ? ' · ' + esc(s.neg) : ''}</div>
       ${s.nom || s.tel ? `<div class="w">${esc(s.nom)}${s.tel ? ` · <a href="tel:${esc(s.tel.replace(/[^\d+]/g, ''))}">${esc(s.tel)}</a>` : ''}</div>` : ''}
       ${s.nota ? `<div class="note">${esc(s.nota)}</div>` : ''}
@@ -372,7 +413,8 @@ $('#bOpt').onclick = async () => {
   order.slice(1).forEach(i => pend[i - 1].pos = k++);
   sinUbicar.forEach(s => s.pos = k++);
   saveStops(); render(); fitAll(); await drawRouteLine();
-  toast(sinUbicar.length ? `Ruta optimizada. ${sinUbicar.length} sin ubicar al final.` : 'Ruta optimizada.');
+  const solo = pend.filter(s => s.pueblo).length;
+  toast(sinUbicar.length ? `Ruta optimizada. ${sinUbicar.length} sin ubicar al final: tócalas y usa "Fijar en mapa".` : solo ? `Ruta optimizada. ${solo} solo ubicadas por pueblo: conviene fijarlas.` : 'Ruta optimizada.', 6000);
 };
 
 // ---------- navegación ----------
@@ -393,7 +435,7 @@ async function startNav(id) {
   const s = id ? STOPS.find(x => x.id === id) : sorted().find(x => x.estado === 'pend' || x.estado == null);
   if (!s) { toast('No quedan paradas pendientes.'); showSummary(); return; }
   if (!ll(s)) { toast('Esa parada no está ubicada. Fíjala en el mapa.'); openStop(s.id); return; }
-  navStop = s; NAV = { route: null, step: 0, off: 0, last: 0, said: {} };
+  navStop = s; NAV = { route: null, step: 0, off: 0, last: 0, said: {}, follow: true }; setNavMin(false); $('#nRecenter').classList.remove('pri');
   $('#nav').classList.remove('hide'); $('#sheet').classList.add('hide'); $('#top').classList.add('hide');
   try { wake = await navigator.wakeLock?.request('screen'); } catch (e) {}
   renderNavCard(); drawMarkers();
@@ -404,7 +446,8 @@ async function calcNav() {
   if (!ME || !navStop) return;
   NAV.last = Date.now();
   try {
-    NAV.route = await route(ME.p, ll(navStop)); NAV.step = 1; NAV.said = {}; NAV.off = 0;
+    NAV.route = await route(ME.p, ll(navStop), CORR); NAV.step = 1; NAV.said = {}; NAV.off = 0;
+    if (NAV.route.avisos === 2) toast('Ojo: no encuentro otro camino y la ruta pasa por una calle que marcaste.', 6000);
     map.getSource('nav')?.setData({ type: 'Feature', geometry: NAV.route.geometry });
     showStep();
   } catch (e) { $('#navTxt').textContent = 'Sin conexión para calcular la ruta. Reintentando…'; }
@@ -419,7 +462,7 @@ function onNavPos() {
   if (!navStop) return;
   if (!NAV.route) { if (Date.now() - NAV.last > 5000) calcNav(); return; }
   const p = ME.p, dest = ll(navStop), dDest = hav(p, dest);
-  map.easeTo({ center: p, zoom: 17, bearing: ME.head && ME.sp > 2 ? ME.head : map.getBearing(), pitch: 45, duration: 800 });
+  if (NAV.follow) map.easeTo({ center: p, zoom: 17, bearing: ME.head && ME.sp > 2 ? ME.head : map.getBearing(), pitch: 45, duration: 800 });
   if (dDest < 35) {
     if (!NAV.said.arrive) { NAV.said.arrive = 1; speak(`Has llegado. ${navStop.pk.length ? 'Paquetes ' + navStop.pk.join(', ') : ''}`); }
     $('#navDist').textContent = 'Has llegado'; $('#navTxt').textContent = navStop.dir; return;
@@ -461,7 +504,19 @@ $('#nOk').onclick = () => { navStop.estado = 'ok'; upsert(navStop); nextNav(); }
 $('#nAus').onclick = () => { navStop.estado = 'aus-esp'; upsert(navStop); toast('Marcado ausente. Cuando la empresa decida, indícalo en la parada.'); nextNav(); };
 $('#nSkip').onclick = () => nextNav();
 $('#nExit').onclick = exitNav;
-$('#nRecenter').onclick = () => ME && map.easeTo({ center: ME.p, zoom: 17 });
+$('#nRecenter').onclick = () => { if (NAV) NAV.follow = true; $('#nRecenter').classList.remove('pri'); ME && map.easeTo({ center: ME.p, zoom: 17 }); };
+$('#nCort').onclick = () => startMark('cortada');
+$('#nContra').onclick = () => startMark('contraria');
+$('#nList').onclick = () => { setNavMin(true); NAV.follow = false; fitAll(); toast('Toca una parada del mapa y pulsa "Navegar aquí" para cambiar.', 5000); };
+// panel de navegación deslizable
+function setNavMin(min) { $('#navCard').classList.toggle('min', min); }
+{
+  const card = $('#navCard'), h = $('#navGrab'); let y0 = null, dy = 0;
+  h.addEventListener('click', () => setNavMin(!card.classList.contains('min')));
+  h.addEventListener('touchstart', e => { y0 = e.touches[0].clientY; dy = 0; card.style.transition = 'none'; }, { passive: true });
+  h.addEventListener('touchmove', e => { if (y0 == null) return; dy = e.touches[0].clientY - y0; card.style.transform = `translateY(${Math.max(-40, dy)}px)`; }, { passive: true });
+  h.addEventListener('touchend', () => { card.style.transition = ''; card.style.transform = ''; if (dy > 40) setNavMin(true); else if (dy < -30) setNavMin(false); y0 = null; });
+}
 
 // ---------- resumen ----------
 function showSummary() {
@@ -484,6 +539,8 @@ $('#bMenu').onclick = () => {
     <button class="opt" data-m="punto">Añadir punto de recogida a la ruta</button>
     <button class="opt" data-m="fit">Ver todas las paradas en el mapa</button>
     <button class="opt" data-m="geo">Ubicar las paradas que faltan</button>
+    <button class="opt" data-m="corrC">Marcar calle cortada en el mapa (${CORR.filter(c => c.tipo === 'cortada').length} guardadas)</button>
+    <button class="opt" data-m="corrS">Marcar sentido contrario en el mapa (${CORR.filter(c => c.tipo === 'contraria').length} guardados)</button>
     <label>Cargar o actualizar la base de direcciones (archivo base.json o base.txt)</label><input type="file" id="fBase">
     <label>Clave de Claude para leer etiquetas mejor (opcional)</label><input id="kApi" type="password" value="${esc(CFG.apiKey)}" placeholder="sk-ant-…">
     <label><input type="checkbox" id="kVoz" ${CFG.voz ? 'checked' : ''} style="width:auto;min-height:0"> Indicaciones por voz</label>
@@ -505,6 +562,7 @@ $('#bMenu').onclick = () => {
     const b = e.target.closest('button'); if (!b) return; const m = b.dataset.m;
     if (m === 'sum') showSummary();
     else if (m === 'fit') { closeModal(); fitAll(); }
+    else if (m === 'corrC' || m === 'corrS') { closeModal(); $('#sheet').classList.add('collapsed'); startMark(m === 'corrC' ? 'cortada' : 'contraria'); }
     else if (m === 'geo') { STOPS.filter(s => s.lat == null).forEach(s => { s.noGeo = false; queueGeo(s); }); closeModal(); toast('Ubicando…'); }
     else if (m === 'punto') {
       const i = PUNTOS.findIndex((_, k) => !STOPS.find(s => s.id === 'punto-' + k));
@@ -527,6 +585,7 @@ $('#bMenu').onclick = () => {
   CFG = { ...DEF_CFG, ...(await S.get('cfg') || {}) };
   STOPS = await S.get('ruta-' + FECHA) || [];
   COORDS = await S.get('coords') || {};
+  CORR = await S.get('correcciones') || [];
   CONT = await S.get('contactos') || {};
   let b = await S.get('base');
   if (!b) { try { const r = await fetch('base.json'); if (r.ok) { b = await r.json(); await S.set('base', b); } } catch (e) {} }
