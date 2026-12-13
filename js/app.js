@@ -35,6 +35,15 @@ const saveCfg = () => S.set('cfg', CFG);
 const saveCorr = () => S.set('correcciones', CORR);
 const sorted = () => [...STOPS].sort((a, b) => (a.pos ?? 1e9) - (b.pos ?? 1e9) || a.t - b.t);
 const ll = s => (s.lat != null ? [s.lon, s.lat] : null);
+// Comercio o vivienda (automático, o lo que elija el repartidor)
+const COM_RE = /\b(s\.?\s?l\.?u?|s\.?\s?a\.?|s\.?\s?coop|c\.?\s?b\.?|coop\w*|cooperativa|farmacia|bar|cafeter\w*|restaurante?|ferreter\w*|supermerc\w*|consum|mercadona|lidl|aldi|dia|taller\w*|ayuntamiento|ajuntament|colegio|col·legi|escola|instituto|hotel|tienda|botiga|cl[ií]nica|banco|caixa|estanco|panader\w*|forn|carnicer\w*|peluquer\w*|gestor[ií]a|asesor\w*|academia|almac[eé]n|magatzem|distribuci\w*|industria\w*|muebles|mobles|optica|óptica|veterinari\w*|autoescuela|gimnasio|floristeria|librer\w*|papeler\w*|kiosko|bazar)\b/i;
+const POL_RE = /\b(pol\.?|pol[ií]gono|pol[ií]gon|parcela|nave|p\.?\s?i\.?|ctra\.?|carretera)\b/i;
+const isCom = s => s.clase ? s.clase === 'com' : !!(s.neg || COM_RE.test(s.nom || '') || POL_RE.test(s.dir || ''));
+const INC = { 'aus': 'Ausente', 'rech': 'Rechazado', 'cerr': 'Cerrado' };
+const incOf = s => s.estado?.startsWith('aus') ? 'aus' : s.estado === 'rech' ? 'rech' : s.estado === 'cerr' ? 'cerr' : '';
+const pending = s => !s.estado || s.estado === 'pend';
+const kindCls = s => s.tipo === 'punto' ? 'punto' : isCom(s) ? 'com' : 'viv';
+const stateCls = s => s.estado === 'ok' ? 'done' : incOf(s) ? 'inc' : '';
 const nextPos = () => STOPS.reduce((m, s) => Math.max(m, s.pos || 0), 0) + 1;
 
 function upsert(st) {
@@ -46,7 +55,7 @@ function upsert(st) {
 function removeStop(id) { STOPS = STOPS.filter(s => s.id !== id); saveStops(); render(); }
 function rememberContact(st) {
   if (!st.ck || (!st.nom && !st.tel)) return;
-  CONT[st.ck] = { nom: st.nom || '', tel: st.tel || '', f: FECHA }; saveCont();
+  CONT[st.ck] = { ...(CONT[st.ck] || {}), nom: st.nom || '', tel: st.tel || '', f: FECHA }; saveCont();
 }
 
 // ---------- mapa ----------
@@ -72,7 +81,7 @@ function drawMarkers() {
   const L = sorted(), seen = new Set();
   L.forEach((s, i) => {
     const p = ll(s); if (!p) return; seen.add(s.id);
-    const cls = 'mk ' + (s.estado === 'ok' ? 'done ' : s.estado?.startsWith('aus') ? 'aus ' : '') + (s.tipo === 'punto' ? 'punto ' : '') + (s.approx ? 'approx ' : '') + (navStop?.id === s.id ? 'cur' : '');
+    const cls = `mk ${kindCls(s)} ${stateCls(s)} ${s.approx ? 'approx' : ''} ${navStop?.id === s.id ? 'cur' : ''}`;
     let m = MK[s.id];
     if (!m) {
       const el = document.createElement('div');
@@ -196,12 +205,12 @@ $('#fixCancel').onclick = () => { fixing = null; marking = null; $('#fixBanner')
 
 // ---------- lista ----------
 function stopHTML(s, i) {
-  const aus = s.estado?.startsWith('aus');
+  const inc = incOf(s);
   const pkt = s.tipo === 'punto' ? (s.pk.length ? 'Dejar: ' + s.pk.join(', ') : 'Punto de recogida') : (s.pk.length ? s.pk.join(' · ') : '—');
-  return `<div class="st ${s.estado === 'ok' ? 'done' : ''} ${aus ? 'aus' : ''} ${s.tipo === 'punto' ? 'punto' : ''}" data-id="${esc(s.id)}">
+  return `<div class="st ${kindCls(s)} ${stateCls(s)}" data-id="${esc(s.id)}">
     <div class="n">${i + 1}</div><div style="flex:1">
       <div class="pk">${esc(pkt)}</div>
-      <div class="d">${esc(s.dir)}${s.nueva ? '<span class="tag b">nueva</span>' : ''}${aus ? '<span class="tag">ausente</span>' : ''}${s.lat == null ? `<span class="tag g">${s.noGeo ? 'sin ubicar' : 'ubicando…'}</span>` : s.pueblo ? '<span class="tag">solo pueblo: fíjala</span>' : s.approx ? '<span class="tag g">aprox.</span>' : ''}</div>
+      <div class="d">${esc(s.dir)}${s.nueva ? '<span class="tag b">nueva</span>' : ''}${inc ? `<span class="tag r">${INC[inc]}</span>` : ''}${s.tipo !== 'punto' && isCom(s) ? '<span class="tag c">comercio</span>' : ''}${s.lat == null ? `<span class="tag g">${s.noGeo ? 'sin ubicar' : 'ubicando…'}</span>` : s.pueblo ? '<span class="tag o">solo pueblo: fíjala</span>' : s.approx ? '<span class="tag g">aprox.</span>' : ''}</div>
       <div class="mut">${esc(s.pob)}${s.neg ? ' · ' + esc(s.neg) : ''}</div>
       ${s.nom || s.tel ? `<div class="w">${esc(s.nom)}${s.tel ? ` · <a href="tel:${esc(s.tel.replace(/[^\d+]/g, ''))}">${esc(s.tel)}</a>` : ''}</div>` : ''}
       ${s.nota ? `<div class="note">${esc(s.nota)}</div>` : ''}
@@ -213,7 +222,8 @@ function render() {
   const n = STOPS.filter(s => s.tipo !== 'punto');
   const pk = n.reduce((a, s) => a + s.pk.length, 0), ok = n.filter(s => s.estado === 'ok').length;
   $('#sCount').textContent = `${STOPS.length} ${STOPS.length === 1 ? 'parada' : 'paradas'} · ${pk} paq.`;
-  $('#sSub').textContent = STOPS.length ? `${ok} entregadas · ${n.filter(s => s.estado?.startsWith('aus')).length} ausentes · ${STOPS.filter(s => s.lat == null).length} sin ubicar` : 'Añade paradas para empezar';
+  const sinU = STOPS.filter(s => s.lat == null).length;
+  $('#sSub').textContent = STOPS.length ? `${n.filter(pending).length} pendientes · ${ok} entregadas · ${n.filter(s => incOf(s)).length} incidencias${sinU ? ' · ' + sinU + ' sin ubicar' : ''}` : 'Añade paradas para empezar';
   drawMarkers();
 }
 $('#grab').onclick = () => $('#sheet').classList.toggle('collapsed');
@@ -230,8 +240,11 @@ function openStop(id) {
   const i = sorted().indexOf(s);
   openModal(`<h2>Parada ${i + 1}</h2>${stopHTML(s, i).replace('class="st', 'class="st" style="border:0;padding:0" data-x="')}
     ${s.tipo === 'punto' ? `<label>Recogidos en este punto</label><div class="row"><button data-a="r-">−</button><div class="big" style="text-align:center">${s.recog || 0}</div><button data-a="r+">+</button></div>` : ''}
-    <div class="row"><button data-a="ok" class="ok">${s.estado === 'ok' ? 'Deshacer entrega' : s.tipo === 'punto' ? 'Hecho' : 'Entregado'}</button>${s.tipo === 'punto' ? '' : '<button data-a="aus" class="warn">Ausente</button>'}</div>
-    ${s.estado?.startsWith('aus') ? `<label>¿Qué ha decidido la empresa?</label>${AUSOPT().map(([v, t]) => `<button class="opt ${s.estado === v ? 'pri' : ''}" data-aus="${v}">${esc(t)}</button>`).join('')}<button class="opt" data-aus="pend">Quitar ausente</button>` : ''}
+    <div class="row"><button data-a="ok" class="ok">${s.estado === 'ok' ? 'Deshacer entrega' : s.tipo === 'punto' ? 'Hecho' : 'Entregado'}</button></div>
+    ${s.tipo === 'punto' ? '' : `<label>Incidencia</label><div class="row seg">${Object.entries(INC).map(([k, t]) => `<button data-inc="${k}" class="${incOf(s) === k ? 'sel' : ''}">${t}</button>`).join('')}</div>
+    <label>Tipo de parada</label><div class="row seg"><button data-cl="viv" class="${!isCom(s) ? 'sel' : ''}">Vivienda</button><button data-cl="com" class="${isCom(s) ? 'sel' : ''}">Comercio</button></div>`}
+    ${s.estado?.startsWith('aus') ? `<label>Ausente: ¿qué ha decidido la empresa?</label>${AUSOPT().map(([v, t]) => `<button class="opt ${s.estado === v ? 'pri' : ''}" data-aus="${v}">${esc(t)}</button>`).join('')}` : ''}
+    ${incOf(s) ? '<button class="opt" data-aus="pend">Quitar incidencia (vuelve a pendiente)</button>' : ''}
     <div class="row"><button data-a="nav" class="pri">Navegar aquí</button><button data-a="fix">Fijar en mapa</button></div>
     <label>Paquetes</label><input id="ePk" inputmode="numeric" value="${esc(s.pk.join(' '))}">
     <label>Nombre</label><input id="eNom" value="${esc(s.nom)}"><label>Teléfono</label><input id="eTel" inputmode="tel" value="${esc(s.tel)}">
@@ -239,8 +252,10 @@ function openStop(id) {
     <div class="row"><button data-a="save">Guardar cambios</button><button data-a="up">↑</button><button data-a="dn">↓</button><button data-a="del">Quitar</button></div>`);
   $('#mbody').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
-    const a = b.dataset.a, au = b.dataset.aus;
+    const a = b.dataset.a, au = b.dataset.aus, inc = b.dataset.inc, cl = b.dataset.cl;
     if (au) { s.estado = au; upsert(s); syncPuntos(); openStop(id); return; }
+    if (inc) { s.estado = incOf(s) === inc ? 'pend' : inc === 'aus' ? 'aus-esp' : inc; upsert(s); syncPuntos(); openStop(id); return; }
+    if (cl) { s.clase = cl; upsert(s); if (s.ck) { CONT[s.ck] = { ...(CONT[s.ck] || {}), clase: cl }; saveCont(); } openStop(id); return; }
     if (a === 'ok') { s.estado = s.estado === 'ok' ? 'pend' : 'ok'; upsert(s); closeModal(); if (NAV && s.estado === 'ok') nextNav(); }
     else if (a === 'aus') { s.estado = 'aus-esp'; upsert(s); openStop(id); }
     else if (a === 'r+' || a === 'r-') { s.recog = Math.max(0, (s.recog || 0) + (a === 'r+' ? 1 : -1)); upsert(s); openStop(id); }
@@ -298,7 +313,7 @@ function showNextConfirm() {
     let st = null;
     if (b.dataset.use != null) {
       const c = p.r.list[+b.dataset.use].c, ck = 'c' + c.id, old = CONT[ck] || {}, k = COORDS[ck];
-      st = { id: uid(), pk, cid: c.id, ck, dir: c.d, pob: c.p, cp: c.cp, neg: c.n, nota: c.no, nom: nom || old.nom || '', tel: tel || old.tel || '', ref: p.ref || '', obs: p.obs || '', estado: 'pend', t: Date.now(), ord: base.townOrder(c.p) * 1000 + c.o };
+      st = { id: uid(), pk, cid: c.id, ck, clase: old.clase, dir: c.d, pob: c.p, cp: c.cp, neg: c.n, nota: c.no, nom: nom || old.nom || '', tel: tel || old.tel || '', ref: p.ref || '', obs: p.obs || '', estado: 'pend', t: Date.now(), ord: base.townOrder(c.p) * 1000 + c.o };
       if (k) Object.assign(st, { lat: k.lat, lon: k.lon, approx: !k.fixed && k.approx });
     } else if (b.dataset.new) {
       const dir = $('#cDir').value.trim(), pob = base.canonTown($('#cPob').value.trim()), ck = 'n' + tnorm(dir + ' ' + pob).replace(/ /g, '-');
@@ -501,7 +516,15 @@ function exitNav() {
 }
 $('#bGo').onclick = () => startNav();
 $('#nOk').onclick = () => { navStop.estado = 'ok'; upsert(navStop); nextNav(); };
-$('#nAus').onclick = () => { navStop.estado = 'aus-esp'; upsert(navStop); toast('Marcado ausente. Cuando la empresa decida, indícalo en la parada.'); nextNav(); };
+$('#nAus').onclick = () => {
+  openModal(`<h2>Incidencia</h2><p class="mut">${esc(navStop.pk.join(' · '))} · ${esc(navStop.dir)}</p>
+    ${Object.entries(INC).map(([k, t]) => `<button class="opt" data-inc="${k}">${t}</button>`).join('')}<button class="opt" data-inc="">Cancelar</button>`);
+  $('#mbody').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return; const k = b.dataset.inc; closeModal(); if (!k) return;
+    navStop.estado = k === 'aus' ? 'aus-esp' : k; upsert(navStop);
+    toast(k === 'aus' ? 'Ausente. Cuando la empresa decida, indícalo en la parada.' : INC[k] + ' anotado.'); nextNav();
+  };
+};
 $('#nSkip').onclick = () => nextNav();
 $('#nExit').onclick = exitNav;
 $('#nRecenter').onclick = () => { if (NAV) NAV.follow = true; $('#nRecenter').classList.remove('pri'); ME && map.easeTo({ center: ME.p, zoom: 17 }); };
@@ -522,12 +545,14 @@ function setNavMin(min) { $('#navCard').classList.toggle('min', min); }
 function showSummary() {
   const n = STOPS.filter(s => s.tipo !== 'punto'), list = f => n.filter(f).map(s => s.pk.join(',') || s.dir).join(' · ');
   const esp = list(s => s.estado === 'aus-esp'), man = list(s => s.estado === 'aus-man'), pto = list(s => s.estado?.startsWith('aus-p'));
+  const rech = list(s => s.estado === 'rech'), cerr = list(s => s.estado === 'cerr');
   const rec = STOPS.filter(s => s.tipo === 'punto').reduce((a, s) => a + (s.recog || 0), 0);
   openModal(`<h2>Resumen del día</h2>
     <p><b>${n.filter(s => s.estado === 'ok').length}</b> de ${n.length} paradas entregadas · ${n.reduce((a, s) => a + s.pk.length, 0)} paquetes</p>
     ${man ? `<p>Reparto mañana: ${esc(man)}</p>` : ''}${pto ? `<p>Asignados a punto: ${esc(pto)}</p>` : ''}
     ${rec ? `<p>Recogidos para la nave: <b>${rec}</b></p>` : ''}
-    ${esp ? `<p style="color:var(--warn);font-weight:700">Ausentes sin resolver: ${esc(esp)}</p>` : ''}
+    ${rech ? `<p>Rechazados: ${esc(rech)}</p>` : ''}${cerr ? `<p>Cerrados: ${esc(cerr)}</p>` : ''}
+    ${esp ? `<p style="color:var(--inc);font-weight:700">Ausentes sin resolver: ${esc(esp)}</p>` : ''}
     <div class="row"><button class="pri" onclick="document.getElementById('modal').classList.add('hide')">Cerrar</button></div>`);
 }
 

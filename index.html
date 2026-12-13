@@ -8,6 +8,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <link rel="stylesheet" href="css/app.css">
 </head>
@@ -36,6 +38,7 @@
       <button id="bGo" class="pri">Empezar</button>
     </div>
   </div>
+  <div class="legend"><span><i class="lv"></i>Vivienda</span><span><i class="lc"></i>Comercio</span><span><i class="ld"></i>Hecha</span><span><i class="li"></i>Incidencia</span><span><i class="lp"></i>Punto</span></div>
   <div id="list"></div>
 </section>
 
@@ -48,7 +51,7 @@
     <div class="full">
       <div class="row">
         <button id="nOk" class="ok">Entregado</button>
-        <button id="nAus" class="warn">Ausente</button>
+        <button id="nAus" class="warn">Incidencia</button>
       </div>
       <div class="row">
         <button id="nCort">Calle cortada</button>
