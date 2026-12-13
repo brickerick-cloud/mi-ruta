@@ -14,7 +14,7 @@ let PUNTOS = [
   { dir: 'Avinguda Reial, 28', pob: 'Benigànim', cp: '46830' },
   { dir: 'Carrer del Rei, 11', pob: 'Montitxelvo', cp: '46842' }
 ];
-const DEF_CFG = { apiKey: '', voz: true, volver: false, inicio: '', minPaq: 3, consumo: 9, precio: 1.639, salto: 10, saltoMax: 15, naveTxt: '', naveLL: null, iniTxt: '', iniLL: null, volverNave: true, tarifa: 1.5, minPago: 80, alquiler: 550, diasAlq: 30 };
+const DEF_CFG = { apiKey: '', voz: true, volver: false, inicio: '', minPaq: 3, consumo: 9, precio: 1.639, salto: 10, saltoMax: 15, naveTxt: '', naveLL: null, iniTxt: '', iniLL: null, volverNave: true, tarifa: 1.5, minPago: 80, alquiler: 550, diasAlq: 30, litrosDia: 23, modoGas: 'dia' };
 
 // ---------- avisos ----------
 let toastT;
@@ -536,11 +536,64 @@ async function calcPlan(show) {
   const totalPk = L.reduce((a, s) => a + Math.max(1, s.pk.length), 0);
   const kmReparto = km, kmIda = ida?.km || 0, kmVuelta = vuelta?.km || 0;
   km += kmIda + kmVuelta; drive += (ida?.min || 0) + (vuelta?.min || 0); t += (vuelta?.min || 0) * 60000;
-  const litros = km * CFG.consumo / 100, eur = litros * CFG.precio;
+  const { litros, eur } = gasDia(km);
   RUTA.plan = { km, kmReparto, kmIda, kmVuelta, drive, serv, fin: t, litros, eur, pk: totalPk, paradas: L.length, towns, aprox: lg.some(x => x.aprox), hecho: Date.now() };
   saveStops(); render(); $('#toast').classList.add('hide');
   if (show) showPlan();
 }
+// Gasoil del día: por litros reales al día (de tus repostajes) o por km × consumo
+const gasDia = kmTotal => CFG.modoGas === 'dia' ? { litros: CFG.litrosDia, eur: CFG.litrosDia * CFG.precio } : { litros: kmTotal * CFG.consumo / 100, eur: kmTotal * CFG.consumo / 100 * CFG.precio };
+// Repostajes: con depósito lleno y km del cuentakilómetros calcula el consumo real
+let REPO = [];
+function statsRepo() {
+  const r = [...REPO].sort((x, y) => x.f.localeCompare(y.f));
+  const out = { n: r.length };
+  const conKm = r.filter(x => x.km > 0);
+  if (conKm.length >= 2) {
+    const l = conKm.slice(1).reduce((s, x) => s + x.l, 0), km = conKm[conKm.length - 1].km - conKm[0].km;
+    if (km > 0) out.l100 = l / km * 100;
+  }
+  if (r.length >= 2) {
+    const dias = (new Date(r[r.length - 1].f) - new Date(r[0].f)) / 864e5;
+    const diasTrab = r.slice(1).reduce((s, x) => s + (x.dias || 0), 0);
+    const l = r.slice(1).reduce((s, x) => s + x.l, 0);
+    if (diasTrab > 0) out.lDia = l / diasTrab; else if (dias > 0) out.lDia = l / dias;
+  }
+  const last = r[r.length - 1]; if (last?.eur && last?.l) out.precio = last.eur / last.l;
+  return out;
+}
+function openRepo() {
+  const st = statsRepo();
+  openModal(`<h2>Repostajes</h2>
+    <p class="mut">Apunta cada vez que llenas el depósito. Con 2 o más, la app calcula tu consumo real y lo usa en las cuentas.</p>
+    <div class="row" style="margin-top:0"><div><label>Litros</label><input id="rL" inputmode="decimal"></div><div><label>Euros</label><input id="rE" inputmode="decimal"></div></div>
+    <div class="row" style="margin-top:0"><div><label>Km cuentakilómetros (opcional)</label><input id="rK" inputmode="numeric"></div><div><label>Días de reparto desde el anterior</label><input id="rD" inputmode="numeric" value="2"></div></div>
+    <div class="row"><button class="pri" id="rAdd">Guardar repostaje</button></div>
+    ${st.n ? `<div class="kpis" style="margin-top:12px">
+      <div><b>${st.lDia ? num(st.lDia) + ' L' : '—'}</b><span>litros por día de reparto</span></div>
+      <div><b>${st.l100 ? num(st.l100) + ' L' : '—'}</b><span>cada 100 km</span></div>
+      <div><b>${st.precio ? num(st.precio, 3) + ' €' : '—'}</b><span>último precio por litro</span></div>
+      <div><b>${st.lDia && st.precio ? num(st.lDia * st.precio, 2) + ' €' : '—'}</b><span>gasoil por día</span></div></div>` : ''}
+    ${[...REPO].reverse().map(x => `<div class="cand"><div><b>${fmtF(x.f)} · ${num(x.l)} L · ${num(x.eur, 2)} €</b><span class="mut">${x.eur && x.l ? num(x.eur / x.l, 3) + ' €/L' : ''}${x.km ? ' · ' + x.km + ' km' : ''}</span></div><button data-del="${x.id}">✕</button></div>`).join('')}
+    <div class="row"><button id="rOk">Cerrar</button></div>`);
+  const nn = id => parseFloat(($(id).value || '').replace(',', '.'));
+  $('#rAdd').onclick = async () => {
+    const l = nn('#rL'), eur = nn('#rE'), km = nn('#rK'), dias = nn('#rD');
+    if (!(l > 0)) { toast('Pon los litros.'); return; }
+    REPO.push({ id: uid(), f: S.hoy(), l, eur: eur > 0 ? eur : 0, km: km > 0 ? km : 0, dias: dias > 0 ? dias : 0 });
+    await S.set('repostajes', REPO); aplicarRepo(); openRepo(); toast('Repostaje guardado.');
+  };
+  $('#mbody').querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { REPO = REPO.filter(x => x.id !== b.dataset.del); await S.set('repostajes', REPO); aplicarRepo(); openRepo(); });
+  $('#rOk').onclick = closeModal;
+}
+function aplicarRepo() {
+  const st = statsRepo();
+  if (st.precio) CFG.precio = +st.precio.toFixed(3);
+  if (st.lDia) CFG.litrosDia = +st.lDia.toFixed(1);
+  if (st.l100) CFG.consumo = +st.l100.toFixed(1);
+  saveCfg();
+}
+
 // Cuentas del día: cobro por paquete (mínimo garantizado), alquiler prorrateado y gasoil
 function cuentas(pkPagables, pkIncid, gasoil) {
   const base = pkPagables + pkIncid <= CFG.minPago ? CFG.minPago : pkPagables;
@@ -562,7 +615,7 @@ function showPlan() {
     ${(() => { const c = cuentas(p.pk, 0, p.eur); return `<h3>Cuentas estimadas del día</h3>
     <table class="plan"><tbody>
       <tr><td>Cobro (${c.base} paq. × ${num(CFG.tarifa, 2)} €)${c.minimo ? ' · mínimo garantizado' : ''}</td><td class="r"><b>${num(c.ingreso, 2)} €</b></td></tr>
-      <tr><td>Gasoil (${num(p.litros)} L × ${num(CFG.precio, 3)} €)</td><td class="r">− ${num(p.eur, 2)} €</td></tr>
+      <tr><td>Gasoil (${num(p.litros)} L × ${num(CFG.precio, 3)} €${CFG.modoGas === 'dia' ? ', tu consumo real por día' : ''})</td><td class="r">− ${num(p.eur, 2)} €</td></tr>
       <tr><td>Alquiler furgoneta (${num(CFG.alquiler, 0)} € / ${CFG.diasAlq} días)</td><td class="r">− ${num(c.alq, 2)} €</td></tr>
       <tr><td><b>Te queda</b></td><td class="r"><b class="${c.neto < 0 ? 'bad' : 'good'}">${num(c.neto, 2)} €</b></td></tr>
       <tr><td>Coste por paquete · ganancia por paquete</td><td class="r">${num(c.costePk, 2)} € · ${num(c.netoPk, 2)} €</td></tr>
@@ -782,11 +835,11 @@ function showSummary() {
     ${(() => {
       const ent = n.filter(s => s.estado === 'ok').reduce((a, s) => a + Math.max(1, s.pk.length), 0);
       const inc = n.filter(s => incOf(s) && !s.estado?.startsWith('aus-p')).reduce((a, s) => a + Math.max(1, s.pk.length), 0);
-      const gas = RUTA.plan?.eur || 0, c = cuentas(ent, inc, gas);
+      const gas = RUTA.plan?.eur || gasDia(0).eur, c = cuentas(ent, inc, gas);
       return `<h3>Cuentas del día</h3><table class="plan"><tbody>
         <tr><td>Paquetes entregados · con incidencia</td><td class="r">${ent} · ${inc}</td></tr>
         <tr><td>Cobro${c.minimo ? ` (mínimo ${CFG.minPago} paq.)` : ''}</td><td class="r"><b>${num(c.ingreso, 2)} €</b></td></tr>
-        <tr><td>Gasoil${RUTA.plan ? ' (según el plan)' : ' (sin plan: optimiza para calcularlo)'}</td><td class="r">− ${num(gas, 2)} €</td></tr>
+        <tr><td>Gasoil${CFG.modoGas === 'dia' ? ` (${num(CFG.litrosDia)} L/día real)` : RUTA.plan ? ' (según el plan)' : ''}</td><td class="r">− ${num(gas, 2)} €</td></tr>
         <tr><td>Alquiler furgoneta (día)</td><td class="r">− ${num(c.alq, 2)} €</td></tr>
         <tr><td><b>Te queda</b></td><td class="r"><b class="${c.neto < 0 ? 'bad' : 'good'}">${num(c.neto, 2)} €</b></td></tr>
       </tbody></table>`;
@@ -808,6 +861,7 @@ $('#bMenu').onclick = () => {
     <button class="opt" data-m="sum">Resumen del día</button>
     <button class="opt" data-m="plan">Plan de la ruta (km, tiempos, gasoil)</button>
     <button class="opt" data-m="tabla">Tiempos entre mis pueblos</button>
+    <button class="opt" data-m="repo">Repostajes y consumo real</button>
     <button class="opt" data-m="punto">Añadir punto de recogida a la ruta</button>
     <button class="opt" data-m="fit">Ver todas las paradas en el mapa</button>
     <button class="opt" data-m="geo">Ubicar las paradas que faltan</button>
@@ -829,6 +883,9 @@ $('#bMenu').onclick = () => {
     <label><input type="checkbox" id="kVoz" ${CFG.voz ? 'checked' : ''} style="width:auto;min-height:0"> Indicaciones por voz</label>
     <label><input type="checkbox" id="kVolver" ${CFG.volver ? 'checked' : ''} style="width:auto;min-height:0"> Volver al punto de salida al terminar</label>
     <div class="row" style="margin-top:0"><div><label>Min. por paquete</label><input id="kMin" inputmode="decimal" value="${CFG.minPaq}"></div><div><label>Consumo L/100 km</label><input id="kCons" inputmode="decimal" value="${CFG.consumo}"></div><div><label>Gasoil €/L</label><input id="kPre" inputmode="decimal" value="${CFG.precio}"></div></div>
+    <label>Cómo calcular el gasoil</label>
+    <div class="row seg" style="margin-top:0"><button type="button" data-gm="dia" class="${CFG.modoGas === 'dia' ? 'sel' : ''}">Litros reales por día</button><button type="button" data-gm="km" class="${CFG.modoGas === 'km' ? 'sel' : ''}">Por km recorridos</button></div>
+    <div class="row" style="margin-top:0"><div><label>Litros por día de reparto</label><input id="kLD" inputmode="decimal" value="${CFG.litrosDia}"></div></div>
     <div class="row" style="margin-top:0"><div><label>Salto ideal entre pueblos (min)</label><input id="kS1" inputmode="numeric" value="${CFG.salto}"></div><div><label>Salto máximo (min)</label><input id="kS2" inputmode="numeric" value="${CFG.saltoMax}"></div></div>
     <div class="row"><button data-m="saveCfg" class="pri">Guardar ajustes</button></div>
     <label>Copia de seguridad (todo lo guardado en el móvil)</label>
@@ -844,6 +901,7 @@ $('#bMenu').onclick = () => {
   };
   $('#mbody').onclick = async e => {
     const b = e.target.closest('button'); if (!b) return; const m = b.dataset.m;
+    if (b.dataset.gm) { CFG.modoGas = b.dataset.gm; b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('sel', x === b)); return; }
     if (m === 'sum') showSummary();
     else if (m === 'fit') { closeModal(); fitAll(); }
     else if (m === 'corrC' || m === 'corrS') { closeModal(); $('#sheet').classList.add('collapsed'); startMark(m === 'corrC' ? 'cortada' : 'contraria'); }
@@ -858,6 +916,7 @@ $('#bMenu').onclick = () => {
       const n = (id, d) => { const v = parseFloat($(id).value.replace(',', '.')); return isFinite(v) && v > 0 ? v : d; };
       CFG.apiKey = $('#kApi').value.trim(); CFG.voz = $('#kVoz').checked; CFG.volver = $('#kVolver').checked;
       CFG.minPaq = n('#kMin', 3); CFG.consumo = n('#kCons', 9); CFG.precio = n('#kPre', 1.639); CFG.salto = n('#kS1', 10); CFG.saltoMax = n('#kS2', 15);
+      CFG.litrosDia = n('#kLD', 23);
       CFG.tarifa = n('#kTar', 1.5); CFG.minPago = n('#kMinP', 80); CFG.alquiler = n('#kAlq', 550); CFG.diasAlq = n('#kDias', 30); CFG.volverNave = $('#kVNave').checked;
       const nv = $('#kNave').value.trim(), ini = $('#kIni').value.trim();
       closeModal();
@@ -874,6 +933,7 @@ $('#bMenu').onclick = () => {
       saveCfg(); if (!$('#toast').textContent.startsWith('No')) toast('Ajustes guardados.'); if (RUTA.plan) calcPlan(false);
     }
     else if (m === 'plan') { closeModal(); showPlan(); }
+    else if (m === 'repo') { closeModal(); openRepo(); }
     else if (m === 'naveMe' || m === 'iniMe') {
       if (!ME) { toast('Todavía no tengo tu ubicación GPS.'); return; }
       if (m === 'naveMe') { CFG.naveLL = ME.p; CFG.naveTxt = CFG.naveTxt || 'Mi nave'; } else { CFG.iniLL = ME.p; CFG.iniTxt = CFG.iniTxt || 'Punto de inicio'; }
@@ -900,6 +960,7 @@ $('#bMenu').onclick = () => {
   else { STOPS = await S.get('ruta-' + FECHA) || []; RUTA = { id: uid(), fecha: FECHA, estado: 'abierta' }; saveStops(); }
   COORDS = await S.get('coords') || {};
   CORR = await S.get('correcciones') || [];
+  REPO = await S.get('repostajes') || [];
   CONT = await S.get('contactos') || {};
   let b = await S.get('base');
   if (!b) { try { const r = await fetch('base.json'); if (r.ok) { b = await r.json(); await S.set('base', b); } } catch (e) {} }
