@@ -14,7 +14,7 @@ let PUNTOS = [
   { dir: 'Avinguda Reial, 28', pob: 'Benigànim', cp: '46830' },
   { dir: 'Carrer del Rei, 11', pob: 'Montitxelvo', cp: '46842' }
 ];
-const DEF_CFG = { apiKey: '', voz: true, volver: false, inicio: '', minPaq: 3, consumo: 9, precio: 1.45, salto: 10, saltoMax: 15 };
+const DEF_CFG = { apiKey: '', voz: true, volver: false, inicio: '', minPaq: 3, consumo: 9, precio: 1.639, salto: 10, saltoMax: 15 };
 
 // ---------- avisos ----------
 let toastT;
@@ -811,7 +811,7 @@ $('#bMenu').onclick = () => {
     else if (m === 'saveCfg') {
       const n = (id, d) => { const v = parseFloat($(id).value.replace(',', '.')); return isFinite(v) && v > 0 ? v : d; };
       CFG.apiKey = $('#kApi').value.trim(); CFG.voz = $('#kVoz').checked; CFG.volver = $('#kVolver').checked;
-      CFG.minPaq = n('#kMin', 3); CFG.consumo = n('#kCons', 9); CFG.precio = n('#kPre', 1.45); CFG.salto = n('#kS1', 10); CFG.saltoMax = n('#kS2', 15);
+      CFG.minPaq = n('#kMin', 3); CFG.consumo = n('#kCons', 9); CFG.precio = n('#kPre', 1.639); CFG.salto = n('#kS1', 10); CFG.saltoMax = n('#kS2', 15);
       saveCfg(); toast('Ajustes guardados.'); closeModal(); if (RUTA.plan) calcPlan(false);
     }
     else if (m === 'plan') { closeModal(); showPlan(); }
@@ -830,6 +830,7 @@ $('#bMenu').onclick = () => {
 // ---------- arranque ----------
 (async () => {
   CFG = { ...DEF_CFG, ...(await S.get('cfg') || {}) };
+  if (CFG.precio === 1.45) { CFG.precio = 1.639; saveCfg(); } // precio de ejemplo anterior -> precio real
   const cur = await S.get('ruta-actual');
   if (cur) { RUTA = cur.meta; STOPS = cur.stops || []; }
   else { STOPS = await S.get('ruta-' + FECHA) || []; RUTA = { id: uid(), fecha: FECHA, estado: 'abierta' }; saveStops(); }
