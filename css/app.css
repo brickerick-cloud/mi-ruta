@@ -129,3 +129,15 @@ textarea{padding:10px 12px}
 .danger .del{width:100%;color:var(--warn);border-color:var(--warn);background:transparent}
 .danger .del.warn{color:#fff;background:var(--warn)}
 .tbtn{min-height:32px;margin-left:8px;background:transparent;color:#93c5fd;border:0;padding:0 6px;font-weight:700}
+/* fijar en mapa: chincheta fija en el centro */
+#fixUI{position:fixed;inset:0;z-index:25;pointer-events:none}
+#fixTop{pointer-events:auto;position:absolute;left:10px;right:10px;top:calc(var(--st) + 10px);background:var(--bg);border-radius:12px;padding:10px 14px;font-weight:600;font-size:14px;box-shadow:var(--sh)}
+#fixTop .mut{font-weight:500;margin-top:2px}
+#fixPinWrap{position:absolute;left:50%;top:50%;transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center}
+#fixPin{width:38px;height:38px;border-radius:50%;background:var(--viv);color:#fff;font:700 14px/1 Inter,system-ui,sans-serif;display:grid;place-items:center;border:3px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,.35)}
+#fixPin.com{background:var(--com);border-radius:10px}#fixPin.punto{background:var(--pt);border-radius:6px}
+.pinStem{width:3px;height:16px;background:#111827}
+.pinDot{width:8px;height:8px;border-radius:50%;background:#111827;margin-bottom:-4px;box-shadow:0 0 0 3px rgba(255,255,255,.8)}
+#fixBtns{pointer-events:auto;position:absolute;left:10px;right:10px;bottom:calc(var(--sb) + 16px);display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#fixBtns #fixMe{grid-column:1/-1}
+#fixBtns button{min-height:50px;box-shadow:var(--sh)}

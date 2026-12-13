@@ -81,7 +81,7 @@ function initMap() {
     map.addLayer({ id: 'nav', type: 'line', source: 'nav', paint: { 'line-color': '#0b8f55', 'line-width': 8 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
     drawMarkers(); fitAll();
   });
-  map.on('click', e => { const p = [e.lngLat.lng, e.lngLat.lat]; if (fixing) finishFix(p); else if (marking) finishMark(p); });
+  map.on('click', e => { const p = [e.lngLat.lng, e.lngLat.lat]; if (marking) finishMark(p); });
   map.on('dragstart', () => { if (NAV) { NAV.follow = false; $('#nRecenter').classList.add('pri'); } });
   map.on('load', drawCorr);
 }
@@ -198,19 +198,44 @@ async function runGeo() {
 
 // ---------- fijar ubicación ----------
 let fixing = null;
+// Fijar en mapa: la parada queda "flotando" en el centro; mueves el mapa debajo y pulsas Fijar aquí
 function startFix(id) {
-  fixing = id; closeModal(); $('#sheet').classList.add('collapsed'); $('#fixBanner').classList.remove('hide');
-  const s = STOPS.find(x => x.id === id); if (s && ll(s)) map.flyTo({ center: ll(s), zoom: 17 });
-  else if (ME) map.flyTo({ center: ME.p, zoom: 16 });
+  const s = STOPS.find(x => x.id === id); if (!s) return;
+  fixing = id; closeModal();
+  $('#sheet').classList.add('hide'); $('#top').classList.add('hide'); if (NAV) $('#nav').classList.add('hide');
+  MK[id]?.getElement().classList.add('hide');
+  const i = sorted().indexOf(s);
+  $('#pinNum').textContent = i + 1; $('#pinTxt').textContent = `${s.pk.length ? s.pk.join(' · ') + ' — ' : ''}${s.dir}, ${s.pob}`;
+  $('#fixPin').className = kindCls(s); $('#fixUI').classList.remove('hide');
+  if (ll(s)) map.jumpTo({ center: ll(s), zoom: Math.max(map.getZoom(), 17) });
+  else if (ME) map.jumpTo({ center: ME.p, zoom: 17 });
 }
+function endFix() {
+  const id = fixing; fixing = null; $('#fixUI').classList.add('hide');
+  $('#sheet').classList.remove('hide'); $('#top').classList.remove('hide'); if (NAV) $('#nav').classList.remove('hide');
+  MK[id]?.getElement().classList.remove('hide');
+}
+$('#fixHere').onclick = () => { const c = map.getCenter(); finishFix([c.lng, c.lat]); };
+$('#fixMe').onclick = () => {
+  if (!('geolocation' in navigator)) { toast('Este móvil no da la ubicación.'); return; }
+  $('#fixMe').disabled = true; $('#fixMe').textContent = 'Buscando tu posición…';
+  navigator.geolocation.getCurrentPosition(pos => {
+    $('#fixMe').disabled = false; $('#fixMe').textContent = 'Usar mi ubicación';
+    const p = [pos.coords.longitude, pos.coords.latitude];
+    if (pos.coords.accuracy > 40) { map.jumpTo({ center: p, zoom: 18 }); toast(`Tu GPS tiene un margen de ${Math.round(pos.coords.accuracy)} m. Ajusta moviendo el mapa y pulsa Fijar aquí.`, 6000); return; }
+    finishFix(p);
+  }, () => { $('#fixMe').disabled = false; $('#fixMe').textContent = 'Usar mi ubicación'; toast('No tengo tu ubicación. Activa el GPS.'); },
+  { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
+};
+$('#fixNo').onclick = endFix;
 function finishFix(p) {
-  const s = STOPS.find(x => x.id === fixing); fixing = null; $('#fixBanner').classList.add('hide');
+  const s = STOPS.find(x => x.id === fixing); endFix();
   if (!s) return;
   Object.assign(s, { lon: p[0], lat: p[1], approx: false, noGeo: false, pueblo: false });
   if (s.ck) { COORDS[s.ck] = { lat: p[1], lon: p[0], fixed: true }; saveCoords(); }
   saveStops(); render(); toast('Ubicación guardada para siempre en esta dirección.');
 }
-$('#fixCancel').onclick = () => { fixing = null; marking = null; $('#fixBanner').classList.add('hide'); };
+$('#fixCancel').onclick = () => { marking = null; $('#fixBanner').classList.add('hide'); };
 
 // ---------- lista ----------
 function stopHTML(s, i) {
