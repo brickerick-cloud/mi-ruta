@@ -52,7 +52,7 @@ export const hav = (a, b) => {
 };
 
 // Matriz de tiempos (segundos). pts: [[lon,lat],...]
-async function matrix(pts) {
+export async function matrix(pts) {
   if (pts.length <= 100) {
     try {
       const r = await fetch(`${OSRM}/table/v1/driving/${pts.map(p => p.join(',')).join(';')}?annotations=duration`);
@@ -119,6 +119,25 @@ export function bearingAt(coords, p) {
   return coords.length > 1 ? bearing(coords[best], coords[best + 1]) : 0;
 }
 // Ruta evitando las correcciones del repartidor (calles cortadas / sentido contrario)
+// Orden dentro de un pueblo: camino abierto desde 'from', terminando cerca de 'toward' si se da
+export async function optimizeOpen(from, pts, toward) {
+  if (pts.length === 1) return [0];
+  const all = [from, ...pts, ...(toward ? [toward] : [])];
+  const D = await matrix(all), n = pts.length, END = toward ? n + 1 : -1;
+  const seen = new Set(), ord = []; let cur = 0;
+  while (ord.length < n) { let b = -1, bd = Infinity; for (let j = 1; j <= n; j++) if (!seen.has(j) && D[cur][j] < bd) { bd = D[cur][j]; b = j; } ord.push(b); seen.add(b); cur = b; }
+  const cost = o => { let c = D[0][o[0]]; for (let i = 0; i < o.length - 1; i++) c += D[o[i]][o[i + 1]]; return c + (END > 0 ? D[o[o.length - 1]][END] * 0.6 : 0); };
+  let best = ord, bc = cost(ord);
+  for (let pass = 0, imp = true; imp && pass < 40; pass++) {
+    imp = false;
+    for (let i = 0; i < n - 1; i++) for (let k = i + 1; k < n; k++) {
+      const c2 = [...best.slice(0, i), ...best.slice(i, k + 1).reverse(), ...best.slice(k + 1)], cc = cost(c2);
+      if (cc < bc - 1) { best = c2; bc = cc; imp = true; }
+    }
+  }
+  return best.map(j => j - 1);
+}
+
 export async function route(from, to, corr = []) {
   const r = await fetch(`${OSRM}/route/v1/driving/${from.join(',')};${to.join(',')}?overview=full&geometries=geojson&steps=true&alternatives=3`);
   const j = await r.json();

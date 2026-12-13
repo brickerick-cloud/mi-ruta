@@ -141,3 +141,14 @@ textarea{padding:10px 12px}
 #fixBtns{pointer-events:auto;position:absolute;left:10px;right:10px;bottom:calc(var(--sb) + 16px);display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #fixBtns #fixMe{grid-column:1/-1}
 #fixBtns button{min-height:50px;box-shadow:var(--sh)}
+.planBtn{display:block;width:calc(100% - 28px);margin:0 14px 8px;min-height:36px;text-align:left;background:var(--card);border:0;font-size:13px;font-weight:600}
+.planBtn u{color:var(--acc);text-decoration:none;margin-left:6px}
+.kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:6px 0 10px}
+.kpis div{background:var(--card);border-radius:10px;padding:10px}
+.kpis b{display:block;font-size:20px;font-weight:700}.kpis span{font-size:12px;color:var(--mut)}
+table.plan{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+table.plan th{text-align:left;font-size:11px;color:var(--mut);font-weight:600;padding:4px 4px;border-bottom:1px solid var(--line)}
+table.plan td{padding:6px 4px;border-bottom:1px solid var(--line)}
+.mid{color:#b45309;font-weight:600}.bad{color:var(--warn);font-weight:700}
+.tp{border-top:1px solid var(--line);padding:8px 0}.tp summary{font-weight:600;cursor:pointer}
+.chip{display:inline-block;background:var(--card);border-radius:999px;padding:3px 10px;margin:6px 6px 0 0;font-size:13px}

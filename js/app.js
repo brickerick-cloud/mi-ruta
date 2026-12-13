@@ -1,6 +1,7 @@
 import { Base, parseLine, parseLabelText, tnorm } from './match.js';
 import * as S from './store.js';
-import { geocode, optimize, route, instr, distToLine, hav, fmtDist, bearingAt } from './geo.js';
+import { geocode, optimize, route, instr, distToLine, hav, fmtDist, bearingAt, matrix } from './geo.js';
+import { planRoute, legs } from './plan.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -13,7 +14,7 @@ let PUNTOS = [
   { dir: 'Avinguda Reial, 28', pob: 'Benigànim', cp: '46830' },
   { dir: 'Carrer del Rei, 11', pob: 'Montitxelvo', cp: '46842' }
 ];
-const DEF_CFG = { apiKey: '', voz: true, volver: false, inicio: '' };
+const DEF_CFG = { apiKey: '', voz: true, volver: false, inicio: '', minPaq: 3, consumo: 9, precio: 1.45, salto: 10, saltoMax: 15 };
 
 // ---------- avisos ----------
 let toastT;
@@ -245,7 +246,7 @@ function stopHTML(s, i) {
     <div class="n">${i + 1}</div><div style="flex:1">
       <div class="pk">${esc(pkt)}</div>
       <div class="d">${esc(s.dir)}${s.nueva ? '<span class="tag b">nueva</span>' : ''}${s.arrastre ? `<span class="tag g">del ${fmtF(s.arrastre)}</span>` : ''}${inc ? `<span class="tag r">${INC[inc]}</span>` : ''}${s.tipo !== 'punto' && isCom(s) ? '<span class="tag c">comercio</span>' : ''}${s.lat == null ? `<span class="tag g">${s.noGeo ? 'sin ubicar' : 'ubicando…'}</span>` : s.pueblo ? '<span class="tag o">solo pueblo: fíjala</span>' : s.approx ? '<span class="tag g">aprox.</span>' : ''}</div>
-      <div class="mut">${esc(s.pob)}${s.neg ? ' · ' + esc(s.neg) : ''}</div>
+      <div class="mut">${esc(s.pob)}${s.neg ? ' · ' + esc(s.neg) : ''}${s.eta && s.estado !== 'ok' && !incOf(s) ? ' · ~' + hhmm(new Date(s.eta)) : ''}</div>
       ${s.nom || s.tel ? `<div class="w">${esc(s.nom)}${s.tel ? ` · <a href="tel:${esc(s.tel.replace(/[^\d+]/g, ''))}">${esc(s.tel)}</a>` : ''}</div>` : ''}
       ${s.nota ? `<div class="note">${esc(s.nota)}</div>` : ''}
     </div></div>`;
@@ -255,7 +256,9 @@ function render() {
   const cerrada = RUTA.estado === 'cerrada';
   $('#list').innerHTML = (cerrada ? `<div class="closed">Ruta del ${fmtF(RUTA.fecha)} finalizada.<button class="pri" data-m2="nueva">Crear nueva ruta</button></div>` : '')
     + (L.length ? L.map(stopHTML).join('') : (cerrada ? '' : `<p class="mut" style="text-align:center;padding:24px">Escribe, dicta o fotografía la etiqueta para añadir paradas.</p>${PEND_N ? `<div class="closed">Tienes ${PEND_N} paradas sin entregar del ${fmtF(PEND_F)}.<button class="pri" data-m2="cargar">Cargar paradas del día anterior</button></div>` : ''}`));
-  $('#bOpt').classList.toggle('hide', cerrada); $('#bGo').textContent = cerrada ? 'Nueva ruta' : 'Empezar';
+  $('#bOpt').classList.toggle('hide', cerrada);
+  const pl = RUTA.plan; $('#planLine').innerHTML = pl && !cerrada ? `<button class="planBtn" id="planOpen">${num(pl.km)} km · ${fmtMin(pl.drive + pl.serv)} · fin ~${hhmm(new Date(pl.fin))} · ${num(pl.litros)} L gasoil <u>ver plan</u></button>` : '';
+  $('#planOpen') && ($('#planOpen').onclick = showPlan); $('#bGo').textContent = cerrada ? 'Nueva ruta' : 'Empezar';
   const n = STOPS.filter(s => s.tipo !== 'punto');
   const pk = n.reduce((a, s) => a + s.pk.length, 0), ok = n.filter(s => s.estado === 'ok').length;
   $('#sCount').textContent = `${STOPS.length} ${STOPS.length === 1 ? 'parada' : 'paradas'} · ${pk} paq.`;
@@ -487,20 +490,67 @@ async function readWithOCR(canvas) {
 
 // ---------- optimizar ----------
 $('#bOpt').onclick = async () => {
-  const pend = sorted().filter(s => s.estado !== 'ok' && ll(s));
+  const pend = sorted().filter(s => s.estado !== 'ok' && !incOf(s) && ll(s));
   if (pend.length < 2) { toast('Necesito al menos 2 paradas ubicadas.'); return; }
-  const start = ME?.p || (CFG.inicioLL) || ll(pend[0]);
-  toast('Optimizando la ruta…', 0);
-  const order = await optimize([start, ...pend.map(ll)], CFG.volver);
-  const done = sorted().filter(s => s.estado === 'ok'), sinUbicar = sorted().filter(s => s.estado !== 'ok' && !ll(s));
+  const start = ME?.p || ll(pend[0]);
+  toast('Planificando la ruta por pueblos…', 0);
+  const { order } = await planRoute(pend, start, { salto: CFG.salto, saltoMax: CFG.saltoMax });
+  const done = sorted().filter(s => s.estado === 'ok' || incOf(s)), sinUbicar = sorted().filter(s => s.estado !== 'ok' && !incOf(s) && !ll(s));
   let k = 1;
   done.forEach(s => s.pos = k++);
-  order.slice(1).forEach(i => pend[i - 1].pos = k++);
+  order.forEach(s => s.pos = k++);
   sinUbicar.forEach(s => s.pos = k++);
   saveStops(); render(); fitAll(); await drawRouteLine();
+  RUTA.salida = start; saveStops();
+  await calcPlan(true);
   const solo = pend.filter(s => s.pueblo).length;
-  toast(sinUbicar.length ? `Ruta optimizada. ${sinUbicar.length} sin ubicar al final: tócalas y usa "Fijar en mapa".` : solo ? `Ruta optimizada. ${solo} solo ubicadas por pueblo: conviene fijarlas.` : 'Ruta optimizada.', 6000);
+  if (sinUbicar.length || solo) toast(sinUbicar.length ? `${sinUbicar.length} paradas sin ubicar al final: tócalas y usa "Fijar en mapa".` : `${solo} paradas solo ubicadas por pueblo: conviene fijarlas.`, 6000);
 };
+
+// ---------- plan: km, tiempos, gasoil ----------
+const hhmm = d => d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+const fmtMin = m => { m = Math.round(m); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`; };
+const num = (x, d = 1) => x.toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d });
+async function calcPlan(show) {
+  const L = sorted().filter(s => s.estado !== 'ok' && !incOf(s) && ll(s));
+  if (!L.length) { toast('No hay paradas pendientes ubicadas.'); return; }
+  toast('Calculando kilómetros y tiempos…', 0);
+  const start = ME?.p || RUTA.salida || ll(L[0]);
+  const lg = await legs([start, ...L.map(ll)]);
+  let t = Date.now(), km = 0, drive = 0, serv = 0;
+  const towns = [];
+  L.forEach((s, i) => {
+    const l = lg[i] || { km: 0, min: 0 };
+    km += l.km; drive += l.min; t += l.min * 60000;
+    s.eta = t; const sv = Math.max(1, s.pk.length) * CFG.minPaq; serv += sv; t += sv * 60000;
+    const last = towns[towns.length - 1];
+    if (!last || last.name !== s.pob) towns.push({ name: s.pob, hop: l.min, hopKm: l.km, n: 1, pk: Math.max(1, s.pk.length), llega: s.eta, sale: t });
+    else { last.n++; last.pk += Math.max(1, s.pk.length); last.sale = t; }
+  });
+  const totalPk = L.reduce((a, s) => a + Math.max(1, s.pk.length), 0);
+  const litros = km * CFG.consumo / 100, eur = litros * CFG.precio;
+  RUTA.plan = { km, drive, serv, fin: t, litros, eur, pk: totalPk, paradas: L.length, towns, aprox: lg.some(x => x.aprox), hecho: Date.now() };
+  saveStops(); render(); $('#toast').classList.add('hide');
+  if (show) showPlan();
+}
+function showPlan() {
+  const p = RUTA.plan; if (!p) { calcPlan(true); return; }
+  const cls = m => m > CFG.saltoMax ? 'bad' : m > CFG.salto ? 'mid' : '';
+  openModal(`<h2>Plan de la ruta</h2>
+    <div class="kpis">
+      <div><b>${num(p.km)} km</b><span>recorrido</span></div>
+      <div><b>${fmtMin(p.drive + p.serv)}</b><span>jornada estimada</span></div>
+      <div><b>${hhmm(new Date(p.fin))}</b><span>fin aprox.</span></div>
+      <div><b>${num(p.litros)} L</b><span>gasoil · ${num(p.eur, 2)} €</span></div>
+    </div>
+    <p class="mut">${p.paradas} paradas · ${p.pk} paquetes · conducción ${fmtMin(p.drive)} · entregas ${fmtMin(p.serv)} (${CFG.minPaq} min/paquete) · gasoil ${num(p.eur / Math.max(1, p.pk), 3)} € por paquete${p.aprox ? ' · algunos tramos estimados sin conexión' : ''}</p>
+    <table class="plan"><thead><tr><th>Pueblo</th><th>Desde el anterior</th><th>Paq.</th><th>Llegada</th></tr></thead><tbody>
+    ${p.towns.map(t => `<tr><td>${esc(t.name)}</td><td class="${cls(t.hop)}">${fmtMin(t.hop)} · ${num(t.hopKm)} km</td><td>${t.pk}</td><td>${hhmm(new Date(t.llega))}</td></tr>`).join('')}
+    </tbody></table>
+    <p class="mut">Saltos entre pueblos: <span class="mid">más de ${CFG.salto} min</span> · <span class="bad">más de ${CFG.saltoMax} min</span>. El primer tramo es desde donde estás.</p>
+    <div class="row"><button id="plRe">Recalcular</button><button class="pri" id="plOk">Cerrar</button></div>`);
+  $('#plOk').onclick = closeModal; $('#plRe').onclick = () => { closeModal(); calcPlan(true); };
+}
 
 // ---------- navegación ----------
 let NAV = null, navStop = null, wake = null;
@@ -669,6 +719,32 @@ async function cargarPendientes() {
   toast(`${p.stops.length} paradas del ${fmtF(p.fecha)} cargadas. Revisa los números de paquete si los has cambiado.`, 6000);
 }
 
+// ---------- tiempos entre mis pueblos ----------
+const MIS_PUEBLOS = ['Barxeta', "Llocnou d'en Fenollet", 'El Genovés', 'Benigànim', 'Bellús', 'Guadasséquies', 'Benissuera', 'Alfarrasí', 'Montaverner',
+  'La Pobla del Duc', 'Castelló de Rugat', 'Salem', 'El Ràfol de Salem', 'Rugat', 'Aielo de Rugat', 'Montitxelvo', 'Terrateig', 'Benicolet', 'Llutxent', 'Quatretonda', 'Pinet'];
+async function tablaPueblos() {
+  let T = await S.get('pueblos-centro') || {};
+  const falta = MIS_PUEBLOS.filter(p => !T[p]);
+  if (falta.length) {
+    toast(`Situando ${falta.length} pueblos en el mapa (solo la primera vez)…`, 0);
+    for (const p of falta) { const r = await geocode('', p, ''); if (r) T[p] = [r.lon, r.lat]; }
+    await S.set('pueblos-centro', T);
+  }
+  const ok = MIS_PUEBLOS.filter(p => T[p]);
+  toast('Calculando tiempos…', 0);
+  const D = await matrix(ok.map(p => T[p])); $('#toast').classList.add('hide');
+  const m = s => Math.round(s / 60), cls = s => s / 60 > CFG.saltoMax ? 'bad' : s / 60 > CFG.salto ? 'mid' : '';
+  openModal(`<h2>Tiempos entre mis pueblos</h2><p class="mut">Minutos en coche de centro a centro. Toca un pueblo para ver sus vecinos más cercanos.</p>
+    <div id="tpList">${ok.map((p, i) => {
+      const near = ok.map((q, j) => [q, D[i][j]]).filter(([q]) => q !== p).sort((a, b) => a[1] - b[1]).slice(0, 4);
+      return `<details class="tp"><summary>${esc(p)} <span class="mut">· más cerca: ${esc(near[0][0])} ${m(near[0][1])} min</span></summary>
+        <div>${near.map(([q, s]) => `<span class="chip ${cls(s)}">${esc(q)} ${m(s)} min</span>`).join('')}</div></details>`;
+    }).join('')}</div>
+    ${MIS_PUEBLOS.length - ok.length ? `<p class="mut">No encontré: ${esc(MIS_PUEBLOS.filter(p => !T[p]).join(', '))}</p>` : ''}
+    <div class="row"><button class="pri" id="tpOk">Cerrar</button></div>`);
+  $('#tpOk').onclick = closeModal;
+}
+
 // ---------- resumen ----------
 function showSummary() {
   const n = STOPS.filter(s => s.tipo !== 'punto'), list = f => n.filter(f).map(s => s.pk.join(',') || s.dir).join(' · ');
@@ -695,6 +771,8 @@ $('#bMenu').onclick = () => {
     <div class="row"><button class="pri" data-m="nueva">Nueva ruta</button><button class="warn" data-m="fin" ${RUTA.estado === 'cerrada' ? 'disabled' : ''}>Finalizar ruta</button></div>
     ${PEND_N ? `<button class="opt" data-m="cargar">Cargar ${PEND_N} paradas sin entregar del ${fmtF(PEND_F)}</button>` : ''}
     <button class="opt" data-m="sum">Resumen del día</button>
+    <button class="opt" data-m="plan">Plan de la ruta (km, tiempos, gasoil)</button>
+    <button class="opt" data-m="tabla">Tiempos entre mis pueblos</button>
     <button class="opt" data-m="punto">Añadir punto de recogida a la ruta</button>
     <button class="opt" data-m="fit">Ver todas las paradas en el mapa</button>
     <button class="opt" data-m="geo">Ubicar las paradas que faltan</button>
@@ -704,6 +782,8 @@ $('#bMenu').onclick = () => {
     <label>Clave de Claude para leer etiquetas mejor (opcional)</label><input id="kApi" type="password" value="${esc(CFG.apiKey)}" placeholder="sk-ant-…">
     <label><input type="checkbox" id="kVoz" ${CFG.voz ? 'checked' : ''} style="width:auto;min-height:0"> Indicaciones por voz</label>
     <label><input type="checkbox" id="kVolver" ${CFG.volver ? 'checked' : ''} style="width:auto;min-height:0"> Volver al punto de salida al terminar</label>
+    <div class="row" style="margin-top:0"><div><label>Min. por paquete</label><input id="kMin" inputmode="decimal" value="${CFG.minPaq}"></div><div><label>Consumo L/100 km</label><input id="kCons" inputmode="decimal" value="${CFG.consumo}"></div><div><label>Gasoil €/L</label><input id="kPre" inputmode="decimal" value="${CFG.precio}"></div></div>
+    <div class="row" style="margin-top:0"><div><label>Salto ideal entre pueblos (min)</label><input id="kS1" inputmode="numeric" value="${CFG.salto}"></div><div><label>Salto máximo (min)</label><input id="kS2" inputmode="numeric" value="${CFG.saltoMax}"></div></div>
     <div class="row"><button data-m="saveCfg" class="pri">Guardar ajustes</button></div>
     <label>Copia de seguridad (todo lo guardado en el móvil)</label>
     <div class="row"><button data-m="exp">Descargar copia</button><button data-m="impBtn">Restaurar copia</button></div><input type="file" id="fBak" class="hide">`);
@@ -728,7 +808,14 @@ $('#bMenu').onclick = () => {
       const P = PUNTOS[i], st = { id: 'punto-' + i, tipo: 'punto', ck: 'p' + i, dir: P.dir, pob: P.pob, cp: P.cp, pk: [], estado: 'pend', recog: 0, t: Date.now() };
       upsert(st); queueGeo(st); closeModal(); toast('Punto añadido: ' + P.dir);
     }
-    else if (m === 'saveCfg') { CFG.apiKey = $('#kApi').value.trim(); CFG.voz = $('#kVoz').checked; CFG.volver = $('#kVolver').checked; saveCfg(); toast('Ajustes guardados.'); closeModal(); }
+    else if (m === 'saveCfg') {
+      const n = (id, d) => { const v = parseFloat($(id).value.replace(',', '.')); return isFinite(v) && v > 0 ? v : d; };
+      CFG.apiKey = $('#kApi').value.trim(); CFG.voz = $('#kVoz').checked; CFG.volver = $('#kVolver').checked;
+      CFG.minPaq = n('#kMin', 3); CFG.consumo = n('#kCons', 9); CFG.precio = n('#kPre', 1.45); CFG.salto = n('#kS1', 10); CFG.saltoMax = n('#kS2', 15);
+      saveCfg(); toast('Ajustes guardados.'); closeModal(); if (RUTA.plan) calcPlan(false);
+    }
+    else if (m === 'plan') { closeModal(); showPlan(); }
+    else if (m === 'tabla') { closeModal(); tablaPueblos(); }
     else if (m === 'exp') {
       const blob = new Blob([JSON.stringify(await S.exportAll())], { type: 'application/json' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `mi-ruta-copia-${FECHA}.json`; a.click();
