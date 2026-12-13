@@ -268,12 +268,13 @@ function showNextConfirm() {
     confirmQueue.shift(); closeModal(); showNextConfirm();
   };
 }
-$('#q').addEventListener('keydown', e => {
-  if (e.key !== 'Enter') return;
-  const v = $('#q').value.trim(); if (!v) return;
+function submitQ() {
+  const v = $('#q').value.trim(); if (!v) { $('#q').focus(); return; }
   if (!base.list.length) toast('Aún no has cargado tu base de direcciones (menú).');
-  $('#q').value = ''; addFromText(v);
-});
+  $('#q').value = ''; $('#q').blur(); addFromText(v);
+}
+$('#qForm').addEventListener('submit', e => { e.preventDefault(); submitQ(); });
+$('#bAdd').onclick = submitQ;
 
 // ---------- voz ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -304,16 +305,22 @@ $('#bCam').onclick = async () => {
     camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
   } catch (e) { toast('No puedo abrir la cámara. Da permiso a la cámara para esta app.'); return; }
   const v = $('#video'); v.srcObject = camStream; await v.play().catch(() => {});
-  $('#cam').classList.remove('hide'); $('#camInfo').textContent = 'Encuadra la etiqueta y pulsa Capturar';
+  $('#cam').classList.remove('hide'); $('#camInfo').textContent = 'Encuadra solo la zona del DESTINATARIO y pulsa Capturar';
   if ('BarcodeDetector' in window && !barcode) try { barcode = new BarcodeDetector(); } catch (e) { barcode = null; }
 };
 function closeCam() { camStream?.getTracks().forEach(t => t.stop()); camStream = null; $('#cam').classList.add('hide'); }
 $('#camClose').onclick = closeCam;
 $('#camShot').onclick = async () => {
+  // recorta solo lo que hay dentro del recuadro (la zona del destinatario)
   const v = $('#video'), c = document.createElement('canvas');
-  const k = Math.min(1, 1800 / Math.max(v.videoWidth, v.videoHeight));
-  c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
-  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  const vr = v.getBoundingClientRect(), fr = $('#camFrame').getBoundingClientRect();
+  const sc = Math.max(vr.width / v.videoWidth, vr.height / v.videoHeight); // object-fit: cover
+  const ox = (v.videoWidth * sc - vr.width) / 2, oy = (v.videoHeight * sc - vr.height) / 2;
+  const sx = Math.max(0, (fr.left - vr.left + ox) / sc), sy = Math.max(0, (fr.top - vr.top + oy) / sc);
+  const sw = Math.min(v.videoWidth - sx, fr.width / sc), sh = Math.min(v.videoHeight - sy, fr.height / sc);
+  const k = Math.min(1, 1800 / Math.max(sw, sh));
+  c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+  c.getContext('2d').drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
   $('#camShot').disabled = true; $('#camInfo').textContent = 'Leyendo la etiqueta…';
   let ref = '';
   try { if (barcode) { const codes = await barcode.detect(c); ref = codes.map(x => x.rawValue).find(x => x.length >= 8) || ''; } } catch (e) {}
@@ -331,7 +338,7 @@ $('#camShot').onclick = async () => {
 };
 async function readWithClaude(canvas) {
   const data = canvas.toDataURL('image/jpeg', .85).split(',')[1];
-  const prompt = 'Etiqueta de paquetería en la Comunitat Valenciana. Extrae TODOS los destinatarios (no el remitente). Para cada uno: "direccion" (calle, número, piso/puerta), "poblacion", "cp" (5 cifras o vacío), "nombre", "telefono", "referencia" (número de envío o seguimiento), "observaciones" (notas de entrega impresas, breves), "paquetes" (números escritos a mano en el paquete; si no hay, lista vacía). Cadena vacía si no aparece. No inventes. Responde SOLO JSON: {"paradas":[...]}';
+  const prompt = 'Etiqueta de paquetería en la Comunitat Valenciana. La etiqueta tiene un REMITENTE (quien envía, a menudo marcado como Remitente/Origen/From) y un DESTINATARIO (a quien se entrega, marcado como Destinatario/Destino/To/Entregar a). Ignora por completo los datos del remitente. Extrae SOLO los destinatarios. Para cada uno: "direccion" (calle, número, piso/puerta), "poblacion", "cp" (5 cifras o vacío), "nombre", "telefono", "referencia" (número de envío o seguimiento), "observaciones" (notas de entrega impresas, breves), "paquetes" (números escritos a mano en el paquete; si no hay, lista vacía). Cadena vacía si no aparece. No inventes. Responde SOLO JSON: {"paradas":[...]}';
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': CFG.apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },

@@ -110,16 +110,38 @@ export function parseLine(line) {
   return { pk, addr: s.trim() };
 }
 
-// Texto de OCR -> datos de etiqueta (sin IA)
+// Texto de OCR -> datos de etiqueta (sin IA). Solo usa el bloque del DESTINATARIO.
+const DEST = /\b(destinatari[oa]?|destino|dest\.|entregar a|entrega a|enviar a|para:|consignee|ship to|deliver to|recipient|to:)/i;
+const SEND = /\b(remitente|remitent|origen|expedidor|exp\.|sender|shipper|from:|de:|devolver a|return to|en caso de no entrega)/i;
+export function destBlock(lines) {
+  const di = lines.findIndex(l => DEST.test(l));
+  if (di >= 0) {
+    // desde "Destinatario" hasta el siguiente bloque de remitente (o 8 líneas)
+    const out = [lines[di].replace(DEST, '').replace(/^[\s:.-]+/, '')].filter(l => l.length > 2);
+    for (let i = di + 1; i < lines.length && out.length < 8; i++) { if (SEND.test(lines[i])) break; out.push(lines[i]); }
+    return out;
+  }
+  // sin palabra "destinatario": quitamos el bloque del remitente (hasta su código postal y su teléfono)
+  const si = lines.findIndex(l => SEND.test(l));
+  if (si >= 0) {
+    let end = si;
+    for (let i = si; i < lines.length && i <= si + 6; i++) { end = i; if (/\b\d{5}\b/.test(lines[i]) && !/\d{9}/.test(lines[i].replace(/\D/g, ''))) break; }
+    if (end + 1 < lines.length && /^(tel|tlf|telf|telefono|teléfono)?[\s.:]*(\+34)?[\s\d.-]{9,}$/i.test(lines[end + 1])) end++;
+    return lines.filter((_, i) => i < si || i > end);
+  }
+  return lines;
+}
 export function parseLabelText(text) {
-  const lines = String(text).split(/\n+/).map(l => l.replace(/\s+/g, ' ').trim()).filter(l => l.length > 2);
+  const all = String(text).split(/\n+/).map(l => l.replace(/\s+/g, ' ').trim()).filter(l => l.length > 2);
+  const lines = destBlock(all);
   const STREET = /\b(c\/|calle|carrer|cl\.?|av\.?|avda\.?|avenida|avinguda|pl\.?|pza\.?|plaza|pla[cç]a|cam[ií]|camino|partida|pda\.?|pol\.?|pol[ií]gono|urb\.?|passeig|paseo|ctra\.?|carretera|ronda|traves[ií]a)\b/i;
   const phoneRe = /(?:\+34[\s.-]?)?\b([6789]\d{2})[\s.-]?(\d{3})[\s.-]?(\d{3})\b/;
   let cp = '', pob = '', tel = '', dir = '', nom = '';
-  const cpLineIdx = lines.findIndex(l => /\b46\d{3}\b/.test(l));
+  let cpLineIdx = lines.findIndex(l => /\b46\d{3}\b/.test(l));
+  if (cpLineIdx < 0) cpLineIdx = lines.findIndex(l => /\b\d{5}\b/.test(l) && !phoneRe.test(l));
   if (cpLineIdx >= 0) {
-    cp = lines[cpLineIdx].match(/\b(46\d{3})\b/)[1];
-    pob = lines[cpLineIdx].replace(/.*\b46\d{3}\b/, '').replace(/[(),-]/g, ' ').replace(/\bvalencia\s*$/i, '').trim();
+    cp = lines[cpLineIdx].match(/\b(\d{5})\b/)[1];
+    pob = lines[cpLineIdx].replace(/.*\b\d{5}\b/, '').replace(/[(),-]/g, ' ').replace(/\bvalencia\s*$/i, '').trim();
   }
   const telM = lines.join(' ').match(phoneRe);
   if (telM) tel = telM[1] + telM[2] + telM[3];
@@ -128,6 +150,7 @@ export function parseLabelText(text) {
   if (di >= 0) {
     dir = lines[di];
     if (di > 0 && !phoneRe.test(lines[di - 1]) && !/\d{5}/.test(lines[di - 1])) nom = lines[di - 1];
+    else if (di === 0 && lines.length > 1 && lines.indexOf(dir) !== 0) nom = '';
   }
   return { direccion: dir, poblacion: pob, cp, telefono: tel, nombre: nom, referencia: '', observaciones: '', paquetes: [] };
 }

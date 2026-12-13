@@ -18,7 +18,8 @@ textarea{padding:10px 12px}
 
 #top{position:fixed;left:0;right:0;top:0;padding:calc(var(--st) + 8px) 10px 0;z-index:10;pointer-events:none}
 .bar{display:flex;gap:6px;background:var(--bg);border-radius:16px;padding:6px;box-shadow:0 4px 18px rgba(0,0,0,.18);pointer-events:auto}
-.bar input{border:0;background:transparent;flex:1}
+.bar input{border:1px solid var(--line);background:var(--card);flex:1;min-height:44px;padding:0 10px}
+.bar .add{background:var(--acc);color:#fff;border-radius:12px}
 .ic{width:46px;padding:0;display:grid;place-items:center;border:0;background:transparent}
 .ic svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 #bMic.on{background:var(--warn);color:#fff}
@@ -68,7 +69,7 @@ textarea{padding:10px 12px}
 
 #cam{position:fixed;inset:0;z-index:40;background:#000}
 #video{width:100%;height:100%;object-fit:cover}
-#camFrame{position:absolute;left:6%;right:6%;top:22%;bottom:28%;border:3px solid rgba(255,255,255,.85);border-radius:16px;box-shadow:0 0 0 2000px rgba(0,0,0,.35)}
+#camFrame{position:absolute;left:5%;right:5%;top:20%;bottom:30%;border:3px solid rgba(255,255,255,.85);border-radius:16px;box-shadow:0 0 0 2000px rgba(0,0,0,.35)}
 #camInfo{position:absolute;left:0;right:0;top:calc(var(--st) + 20px);text-align:center;color:#fff;font-weight:600;padding:0 16px}
 .camBtns{position:absolute;left:16px;right:16px;bottom:calc(var(--sb) + 24px);display:flex;gap:10px}.camBtns button{flex:1;min-height:56px;font-size:18px}
 

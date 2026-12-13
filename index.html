@@ -16,12 +16,13 @@
 
 <!-- Barra superior: entrada de paradas -->
 <div id="top">
-  <div class="bar">
-    <button id="bMenu" class="ic" aria-label="Menú"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-    <input id="q" type="text" autocomplete="off" placeholder="34 35 Carrer Tossal 7 Llutxent" aria-label="Añadir parada">
-    <button id="bMic" class="ic" aria-label="Dictar"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-    <button id="bCam" class="ic" aria-label="Cámara"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
-  </div>
+  <form class="bar" id="qForm" autocomplete="off">
+    <button id="bMenu" type="button" class="ic" aria-label="Menú"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <input id="q" type="text" enterkeyhint="go" placeholder="Escribe: 34 Carrer Tossal 7 Llutxent" aria-label="Escribir parada">
+    <button id="bAdd" type="button" class="ic add" aria-label="Añadir"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button id="bMic" type="button" class="ic" aria-label="Dictar"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    <button id="bCam" type="button" class="ic" aria-label="Cámara"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
+  </form>
   <div id="toast" class="hide" role="status"></div>
 </div>
 
