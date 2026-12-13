@@ -1,5 +1,5 @@
 // Mi Ruta: guarda la app para que abra aunque haya poca cobertura
-const V = 'mi-ruta-v7';
+const V = 'mi-ruta-v8';
 const APP = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/match.js', 'js/geo.js', 'js/store.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
   'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js', 'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(APP)).then(() => self.skipWaiting())));

@@ -21,6 +21,13 @@ function toast(t, ms = 3500) {
   const el = $('#toast'); el.textContent = t; el.classList.remove('hide');
   clearTimeout(toastT); if (ms) toastT = setTimeout(() => el.classList.add('hide'), ms);
 }
+function toastAction(t, label, fn) {
+  const el = $('#toast'); el.textContent = t + ' ';
+  const b = document.createElement('button'); b.className = 'tbtn'; b.textContent = label;
+  b.onclick = () => { el.classList.add('hide'); fn(); };
+  el.appendChild(b); el.classList.remove('hide');
+  clearTimeout(toastT); toastT = setTimeout(() => el.classList.add('hide'), 7000);
+}
 function speak(t) {
   if (!CFG.voz || !('speechSynthesis' in window)) return;
   const u = new SpeechSynthesisUtterance(t); u.lang = 'es-ES'; u.rate = 1.05;
@@ -261,7 +268,9 @@ function openStop(id) {
     <label>Paquetes</label><input id="ePk" inputmode="numeric" value="${esc(s.pk.join(' '))}">
     <label>Nombre</label><input id="eNom" value="${esc(s.nom)}"><label>Teléfono</label><input id="eTel" inputmode="tel" value="${esc(s.tel)}">
     <label>Nota</label><input id="eNota" value="${esc(s.nota)}">
-    <div class="row"><button data-a="save">Guardar cambios</button><button data-a="up">↑</button><button data-a="dn">↓</button><button data-a="del">Quitar</button></div>`);
+    <div class="row"><button data-a="save" class="pri">Guardar cambios</button></div>
+    <div class="row"><button data-a="up">↑ Subir en la ruta</button><button data-a="dn">↓ Bajar en la ruta</button></div>
+    <div class="danger"><button data-a="del" class="del">Eliminar parada</button></div>`);
   $('#mbody').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     const a = b.dataset.a, au = b.dataset.aus, inc = b.dataset.inc, cl = b.dataset.cl;
@@ -301,7 +310,12 @@ function openStop(id) {
       if (j >= 0 && j < L.length) [L[k].pos, L[j].pos] = [L[j].pos, L[k].pos];
       saveStops(); render(); openStop(id);
     }
-    else if (a === 'del') { removeStop(id); syncPuntos(); closeModal(); }
+    else if (a === 'del') {
+      if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = '¿Seguro? Pulsa otra vez para eliminar'; b.classList.add('warn'); return; }
+      const copia = { ...s };
+      removeStop(id); syncPuntos(); closeModal();
+      toastAction(`Parada eliminada: ${s.dir}`, 'Deshacer', () => { upsert(copia); syncPuntos(); toast('Parada recuperada.'); });
+    }
   };
 }
 function syncPuntos() {
