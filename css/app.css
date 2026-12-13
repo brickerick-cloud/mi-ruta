@@ -119,3 +119,6 @@ textarea{padding:10px 12px}
 #fixBanner button{background:#fff;color:#111827;border:0;min-height:36px}
 .big{font-size:34px;font-weight:700;line-height:1}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+.alert{background:#fdecea;color:#7f1d1d;border-radius:10px;padding:10px 12px;font-size:13px;margin-top:10px}
+@media (prefers-color-scheme:dark){.alert{background:#3b1717;color:#fecaca}}

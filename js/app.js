@@ -246,6 +246,9 @@ function openStop(id) {
     ${s.estado?.startsWith('aus') ? `<label>Ausente: ¿qué ha decidido la empresa?</label>${AUSOPT().map(([v, t]) => `<button class="opt ${s.estado === v ? 'pri' : ''}" data-aus="${v}">${esc(t)}</button>`).join('')}` : ''}
     ${incOf(s) ? '<button class="opt" data-aus="pend">Quitar incidencia (vuelve a pendiente)</button>' : ''}
     <div class="row"><button data-a="nav" class="pri">Navegar aquí</button><button data-a="fix">Fijar en mapa</button></div>
+    ${s.tipo !== 'punto' && (s.lat == null || s.pueblo) ? `<div class="alert">No he encontrado esta dirección en el mapa. Corrígela aquí abajo y pulsa <b>Guardar cambios</b>, o usa <b>Fijar en mapa</b>.</div>` : ''}
+    ${s.tipo !== 'punto' ? `<label>Dirección (calle y número)</label><input id="eDir" value="${esc(s.dir)}" autocomplete="off">
+    <div class="row" style="margin-top:0"><div><label>Pueblo</label><input id="ePob" value="${esc(s.pob)}" autocomplete="off"></div><div style="flex:0 0 34%"><label>C. postal</label><input id="eCp" inputmode="numeric" value="${esc(s.cp)}"></div></div>` : ''}
     <label>Paquetes</label><input id="ePk" inputmode="numeric" value="${esc(s.pk.join(' '))}">
     <label>Nombre</label><input id="eNom" value="${esc(s.nom)}"><label>Teléfono</label><input id="eTel" inputmode="tel" value="${esc(s.tel)}">
     <label>Nota</label><input id="eNota" value="${esc(s.nota)}">
@@ -263,7 +266,25 @@ function openStop(id) {
     else if (a === 'fix') startFix(s.id);
     else if (a === 'save') {
       s.pk = ($('#ePk').value.match(/\d+/g) || []).map(Number); s.nom = $('#eNom').value.trim(); s.tel = $('#eTel').value.trim(); s.nota = $('#eNota').value.trim();
-      upsert(s); rememberContact(s); closeModal(); toast('Guardado.');
+      let msg = 'Guardado.';
+      if ($('#eDir')) {
+        const dir = $('#eDir').value.trim(), pob = base.canonTown($('#ePob').value.trim()), cp = $('#eCp').value.trim();
+        if (dir && (dir !== s.dir || pob !== s.pob || cp !== s.cp)) {
+          // ¿la dirección corregida ya está en mi base?
+          const r = base.search(dir + ' ' + pob, { cp, pob }), best = r.list[0];
+          if (best && best.sc >= 90) {
+            const c = best.c, ck = 'c' + c.id, k = COORDS[ck], old = CONT[ck] || {};
+            Object.assign(s, { cid: c.id, ck, dir: c.d, pob: c.p, cp: c.cp || cp, neg: s.neg || c.n, nota: s.nota || c.no, nueva: false, clase: s.clase || old.clase });
+            msg = 'Encontrada en tu base: ' + c.d + ', ' + c.p;
+          } else {
+            Object.assign(s, { cid: null, ck: 'n' + tnorm(dir + ' ' + pob).replace(/ /g, '-'), dir, pob, cp, nueva: true });
+            msg = 'Dirección corregida. Ubicándola en el mapa…';
+          }
+          Object.assign(s, { lat: null, lon: null, approx: false, pueblo: false, noGeo: false });
+          const k = COORDS[s.ck]; if (k) Object.assign(s, { lat: k.lat, lon: k.lon, approx: !k.fixed && k.approx });
+        }
+      }
+      upsert(s); rememberContact(s); queueGeo(s); closeModal(); toast(msg, 4500);
     }
     else if (a === 'up' || a === 'dn') {
       const L = sorted(); L.forEach((x, k) => x.pos = k + 1);
