@@ -122,3 +122,6 @@ textarea{padding:10px 12px}
 
 .alert{background:#fdecea;color:#7f1d1d;border-radius:10px;padding:10px 12px;font-size:13px;margin-top:10px}
 @media (prefers-color-scheme:dark){.alert{background:#3b1717;color:#fecaca}}
+.closed{background:var(--card);border-radius:12px;padding:12px;margin:8px 0;font-weight:600;font-size:14px;display:grid;gap:8px}
+.chk{display:flex!important;align-items:center;gap:10px;font-size:15px!important;color:var(--ink)!important;font-weight:500!important;padding:8px 0;border-top:1px solid var(--line);margin:0!important}
+.chk input{width:22px;height:22px;min-height:0;flex:none}

@@ -28,7 +28,9 @@ function speak(t) {
 }
 
 // ---------- datos ----------
-const saveStops = () => S.set('ruta-' + FECHA, STOPS);
+let RUTA = { id: '', fecha: FECHA, estado: 'abierta' };
+const saveStops = () => S.set('ruta-actual', { meta: RUTA, stops: STOPS });
+const fmtF = f => { const [y, m, d] = String(f).split('-'); return `${+d}/${+m}`; };
 const saveCoords = () => S.set('coords', COORDS);
 const saveCont = () => S.set('contactos', CONT);
 const saveCfg = () => S.set('cfg', CFG);
@@ -210,7 +212,7 @@ function stopHTML(s, i) {
   return `<div class="st ${kindCls(s)} ${stateCls(s)}" data-id="${esc(s.id)}">
     <div class="n">${i + 1}</div><div style="flex:1">
       <div class="pk">${esc(pkt)}</div>
-      <div class="d">${esc(s.dir)}${s.nueva ? '<span class="tag b">nueva</span>' : ''}${inc ? `<span class="tag r">${INC[inc]}</span>` : ''}${s.tipo !== 'punto' && isCom(s) ? '<span class="tag c">comercio</span>' : ''}${s.lat == null ? `<span class="tag g">${s.noGeo ? 'sin ubicar' : 'ubicando…'}</span>` : s.pueblo ? '<span class="tag o">solo pueblo: fíjala</span>' : s.approx ? '<span class="tag g">aprox.</span>' : ''}</div>
+      <div class="d">${esc(s.dir)}${s.nueva ? '<span class="tag b">nueva</span>' : ''}${s.arrastre ? `<span class="tag g">del ${fmtF(s.arrastre)}</span>` : ''}${inc ? `<span class="tag r">${INC[inc]}</span>` : ''}${s.tipo !== 'punto' && isCom(s) ? '<span class="tag c">comercio</span>' : ''}${s.lat == null ? `<span class="tag g">${s.noGeo ? 'sin ubicar' : 'ubicando…'}</span>` : s.pueblo ? '<span class="tag o">solo pueblo: fíjala</span>' : s.approx ? '<span class="tag g">aprox.</span>' : ''}</div>
       <div class="mut">${esc(s.pob)}${s.neg ? ' · ' + esc(s.neg) : ''}</div>
       ${s.nom || s.tel ? `<div class="w">${esc(s.nom)}${s.tel ? ` · <a href="tel:${esc(s.tel.replace(/[^\d+]/g, ''))}">${esc(s.tel)}</a>` : ''}</div>` : ''}
       ${s.nota ? `<div class="note">${esc(s.nota)}</div>` : ''}
@@ -218,7 +220,10 @@ function stopHTML(s, i) {
 }
 function render() {
   const L = sorted();
-  $('#list').innerHTML = L.length ? L.map(stopHTML).join('') : '<p class="mut" style="text-align:center;padding:24px">Escribe, dicta o fotografía la etiqueta para añadir paradas.</p>';
+  const cerrada = RUTA.estado === 'cerrada';
+  $('#list').innerHTML = (cerrada ? `<div class="closed">Ruta del ${fmtF(RUTA.fecha)} finalizada.<button class="pri" data-m2="nueva">Crear nueva ruta</button></div>` : '')
+    + (L.length ? L.map(stopHTML).join('') : (cerrada ? '' : `<p class="mut" style="text-align:center;padding:24px">Escribe, dicta o fotografía la etiqueta para añadir paradas.</p>${PEND_N ? `<div class="closed">Tienes ${PEND_N} paradas sin entregar del ${fmtF(PEND_F)}.<button class="pri" data-m2="cargar">Cargar paradas del día anterior</button></div>` : ''}`));
+  $('#bOpt').classList.toggle('hide', cerrada); $('#bGo').textContent = cerrada ? 'Nueva ruta' : 'Empezar';
   const n = STOPS.filter(s => s.tipo !== 'punto');
   const pk = n.reduce((a, s) => a + s.pk.length, 0), ok = n.filter(s => s.estado === 'ok').length;
   $('#sCount').textContent = `${STOPS.length} ${STOPS.length === 1 ? 'parada' : 'paradas'} · ${pk} paq.`;
@@ -227,7 +232,11 @@ function render() {
   drawMarkers();
 }
 $('#grab').onclick = () => $('#sheet').classList.toggle('collapsed');
-$('#list').onclick = e => { const el = e.target.closest('.st'); if (el && !e.target.closest('a')) openStop(el.dataset.id); };
+$('#list').onclick = e => {
+  const b = e.target.closest('[data-m2]');
+  if (b) { if (b.dataset.m2 === 'nueva') nuevaRuta(); else cargarPendientes(); return; }
+  const el = e.target.closest('.st'); if (el && !e.target.closest('a')) openStop(el.dataset.id);
+};
 
 // ---------- hojas ----------
 function openModal(html) { $('#mbody').innerHTML = html; $('#modal').classList.remove('hide'); }
@@ -307,6 +316,7 @@ function syncPuntos() {
 
 // ---------- añadir paradas ----------
 function addFromText(text, extra = {}) {
+  if (RUTA.estado === 'cerrada') { toast('Esta ruta está finalizada. Crea una nueva ruta para añadir paradas.', 5000); nuevaRuta(); return; }
   text.split(/\n+/).map(l => l.trim()).filter(Boolean).forEach(line => {
     const { pk, addr } = parseLine(line);
     if (addr) confirmQueue.push({ pk: extra.pk?.length ? extra.pk : pk, addr, ...extra, r: base.search(addr, { cp: extra.cp, pob: extra.pob }) });
@@ -535,7 +545,7 @@ function exitNav() {
   $('#nav').classList.add('hide'); $('#sheet').classList.remove('hide'); $('#top').classList.remove('hide');
   map.easeTo({ pitch: 0, bearing: 0 }); drawMarkers();
 }
-$('#bGo').onclick = () => startNav();
+$('#bGo').onclick = () => RUTA.estado === 'cerrada' ? nuevaRuta() : startNav();
 $('#nOk').onclick = () => { navStop.estado = 'ok'; upsert(navStop); nextNav(); };
 $('#nAus').onclick = () => {
   openModal(`<h2>Incidencia</h2><p class="mut">${esc(navStop.pk.join(' · '))} · ${esc(navStop.dir)}</p>
@@ -562,25 +572,89 @@ function setNavMin(min) { $('#navCard').classList.toggle('min', min); }
   h.addEventListener('touchend', () => { card.style.transition = ''; card.style.transform = ''; if (dy > 40) setNavMin(true); else if (dy < -30) setNavMin(false); y0 = null; });
 }
 
+// ---------- nueva ruta / finalizar ----------
+let PEND_N = 0, PEND_F = '';
+async function loadPend() { const p = await S.get('pendientes'); PEND_N = p?.stops?.length || 0; PEND_F = p?.fecha || ''; }
+const CARRY = [
+  ['pend', 'Sin intentar (pendientes)', s => !s.estado || s.estado === 'pend', true],
+  ['man', 'Ausentes: reparto mañana', s => s.estado === 'aus-man', true],
+  ['esp', 'Ausentes sin respuesta de la empresa', s => s.estado === 'aus-esp', true],
+  ['cerr', 'Cerrados', s => s.estado === 'cerr', true],
+  ['rech', 'Rechazados', s => s.estado === 'rech', false]
+];
+function finalizarRuta() {
+  const n = STOPS.filter(s => s.tipo !== 'punto');
+  openModal(`<h2>Finalizar la ruta del ${fmtF(RUTA.fecha)}</h2>
+    <p class="mut">Entregadas ${n.filter(s => s.estado === 'ok').length} de ${n.length}. Marca qué paradas no entregadas pasan al día siguiente:</p>
+    ${CARRY.map(([k, t, f, def]) => { const c = n.filter(f).length; return `<label class="chk"><input type="checkbox" data-k="${k}" ${def && c ? 'checked' : ''} ${c ? '' : 'disabled'}> ${t} <b>(${c})</b></label>`; }).join('')}
+    <p class="mut">Los asignados a punto de recogida no pasan: ya los dejaste en el punto.</p>
+    <div class="row"><button class="warn" id="fin">Finalizar ruta</button><button id="finNo">Cancelar</button></div>`);
+  $('#finNo').onclick = closeModal;
+  $('#fin').onclick = async () => {
+    const ks = [...document.querySelectorAll('#mbody [data-k]:checked')].map(x => x.dataset.k);
+    const carry = n.filter(s => CARRY.some(([k, , f]) => ks.includes(k) && f(s)));
+    const prev = await S.get('pendientes');
+    const keep = prev?.stops ? prev.stops : [];
+    await S.set('pendientes', { fecha: RUTA.fecha, stops: [...keep, ...carry.map(s => ({ ...s, motivo: s.estado }))] });
+    await S.set('hist-' + RUTA.fecha + '-' + RUTA.id, { meta: { ...RUTA, estado: 'cerrada' }, stops: STOPS });
+    RUTA = { ...RUTA, estado: 'cerrada', fin: Date.now() }; saveStops();
+    await loadPend(); closeModal(); render(); showSummary();
+    toast(carry.length ? `Ruta finalizada. ${carry.length} paradas pasan al día siguiente.` : 'Ruta finalizada.', 5000);
+  };
+}
+async function nuevaRuta() {
+  const abiertas = STOPS.filter(s => s.tipo !== 'punto' && s.estado !== 'ok');
+  if (RUTA.estado !== 'cerrada' && abiertas.length) {
+    openModal(`<h2>Nueva ruta</h2><p>La ruta actual tiene <b>${abiertas.length}</b> paradas sin entregar. Finalízala primero para decidir cuáles pasan a la nueva ruta.</p>
+      <div class="row"><button class="pri" id="nrFin">Finalizar ruta actual</button><button id="nrNo">Cancelar</button></div>`);
+    $('#nrFin').onclick = finalizarRuta; $('#nrNo').onclick = closeModal; return;
+  }
+  if (RUTA.estado !== 'cerrada' && STOPS.length) await S.set('hist-' + RUTA.fecha + '-' + RUTA.id, { meta: { ...RUTA, estado: 'cerrada' }, stops: STOPS });
+  RUTA = { id: uid(), fecha: S.hoy(), estado: 'abierta' }; STOPS = [];
+  Object.values(MK).forEach(m => m.remove()); MK = {};
+  map?.getSource('ruta')?.setData({ type: 'FeatureCollection', features: [] });
+  saveStops(); await loadPend(); closeModal(); render();
+  if (PEND_N) {
+    openModal(`<h2>Nueva ruta del ${fmtF(RUTA.fecha)}</h2><p>Tienes <b>${PEND_N}</b> paradas sin entregar del ${fmtF(PEND_F)}.</p>
+      <div class="row"><button class="pri" id="nrLoad">Cargarlas en esta ruta</button><button id="nrLater">Ahora no</button></div>`);
+    $('#nrLoad').onclick = () => { closeModal(); cargarPendientes(); }; $('#nrLater').onclick = closeModal;
+  } else toast('Nueva ruta creada. Añade las paradas del día.');
+}
+async function cargarPendientes() {
+  const p = await S.get('pendientes'); if (!p?.stops?.length) { toast('No hay paradas pendientes del día anterior.'); return; }
+  p.stops.forEach(s => {
+    const st = { ...s, id: uid(), estado: 'pend', arrastre: s.arrastre || p.fecha, t: Date.now() };
+    delete st.pos; delete st.motivo; upsert(st); if (st.lat == null) queueGeo(st);
+  });
+  await S.del('pendientes'); await loadPend(); render(); fitAll();
+  toast(`${p.stops.length} paradas del ${fmtF(p.fecha)} cargadas. Revisa los números de paquete si los has cambiado.`, 6000);
+}
+
 // ---------- resumen ----------
 function showSummary() {
   const n = STOPS.filter(s => s.tipo !== 'punto'), list = f => n.filter(f).map(s => s.pk.join(',') || s.dir).join(' · ');
   const esp = list(s => s.estado === 'aus-esp'), man = list(s => s.estado === 'aus-man'), pto = list(s => s.estado?.startsWith('aus-p'));
   const rech = list(s => s.estado === 'rech'), cerr = list(s => s.estado === 'cerr');
   const rec = STOPS.filter(s => s.tipo === 'punto').reduce((a, s) => a + (s.recog || 0), 0);
-  openModal(`<h2>Resumen del día</h2>
+  openModal(`<h2>Resumen · ruta del ${fmtF(RUTA.fecha)}${RUTA.estado === 'cerrada' ? ' (finalizada)' : ''}</h2>
     <p><b>${n.filter(s => s.estado === 'ok').length}</b> de ${n.length} paradas entregadas · ${n.reduce((a, s) => a + s.pk.length, 0)} paquetes</p>
     ${man ? `<p>Reparto mañana: ${esc(man)}</p>` : ''}${pto ? `<p>Asignados a punto: ${esc(pto)}</p>` : ''}
     ${rec ? `<p>Recogidos para la nave: <b>${rec}</b></p>` : ''}
     ${rech ? `<p>Rechazados: ${esc(rech)}</p>` : ''}${cerr ? `<p>Cerrados: ${esc(cerr)}</p>` : ''}
     ${esp ? `<p style="color:var(--inc);font-weight:700">Ausentes sin resolver: ${esc(esp)}</p>` : ''}
-    <div class="row"><button class="pri" onclick="document.getElementById('modal').classList.add('hide')">Cerrar</button></div>`);
+    <div class="row">${RUTA.estado === 'cerrada' ? '<button class="pri" id="sumNew">Crear nueva ruta</button>' : '<button class="warn" id="sumFin">Finalizar ruta</button>'}<button id="sumClose">Cerrar</button></div>`);
+  $('#sumClose').onclick = closeModal;
+  $('#sumFin') && ($('#sumFin').onclick = finalizarRuta);
+  $('#sumNew') && ($('#sumNew').onclick = nuevaRuta);
 }
 
 // ---------- menú ----------
 $('#bMenu').onclick = () => {
   openModal(`<h2>Mi Ruta</h2>
     <p class="mut">Base: ${base.list.length} direcciones · ${Object.keys(COORDS).length} ubicadas · ${Object.keys(CONT).length} contactos</p>
+    <p class="mut">Ruta del ${fmtF(RUTA.fecha)} · ${RUTA.estado === 'cerrada' ? 'finalizada' : 'en curso'}</p>
+    <div class="row"><button class="pri" data-m="nueva">Nueva ruta</button><button class="warn" data-m="fin" ${RUTA.estado === 'cerrada' ? 'disabled' : ''}>Finalizar ruta</button></div>
+    ${PEND_N ? `<button class="opt" data-m="cargar">Cargar ${PEND_N} paradas sin entregar del ${fmtF(PEND_F)}</button>` : ''}
     <button class="opt" data-m="sum">Resumen del día</button>
     <button class="opt" data-m="punto">Añadir punto de recogida a la ruta</button>
     <button class="opt" data-m="fit">Ver todas las paradas en el mapa</button>
@@ -593,8 +667,7 @@ $('#bMenu').onclick = () => {
     <label><input type="checkbox" id="kVolver" ${CFG.volver ? 'checked' : ''} style="width:auto;min-height:0"> Volver al punto de salida al terminar</label>
     <div class="row"><button data-m="saveCfg" class="pri">Guardar ajustes</button></div>
     <label>Copia de seguridad (todo lo guardado en el móvil)</label>
-    <div class="row"><button data-m="exp">Descargar copia</button><button data-m="impBtn">Restaurar copia</button></div><input type="file" id="fBak" class="hide">
-    <label>Nueva jornada</label><button class="opt" data-m="reset">Vaciar la ruta de hoy</button>`);
+    <div class="row"><button data-m="exp">Descargar copia</button><button data-m="impBtn">Restaurar copia</button></div><input type="file" id="fBak" class="hide">`);
   $('#fBase').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
     try { const j = JSON.parse(await f.text()); if (!j.c) throw 0; await S.set('base', j); base.load(j); toast(`Base cargada: ${base.list.length} direcciones.`); closeModal(); }
@@ -622,14 +695,18 @@ $('#bMenu').onclick = () => {
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `mi-ruta-copia-${FECHA}.json`; a.click();
     }
     else if (m === 'impBtn') $('#fBak').click();
-    else if (m === 'reset') { if (b.dataset.sure) { STOPS = []; saveStops(); render(); closeModal(); toast('Ruta vaciada.'); } else { b.dataset.sure = 1; b.textContent = 'Pulsa otra vez para confirmar'; b.classList.add('warn'); } }
+    else if (m === 'nueva') nuevaRuta();
+    else if (m === 'fin') finalizarRuta();
+    else if (m === 'cargar') { closeModal(); if (RUTA.estado === 'cerrada') nuevaRuta(); else cargarPendientes(); }
   };
 };
 
 // ---------- arranque ----------
 (async () => {
   CFG = { ...DEF_CFG, ...(await S.get('cfg') || {}) };
-  STOPS = await S.get('ruta-' + FECHA) || [];
+  const cur = await S.get('ruta-actual');
+  if (cur) { RUTA = cur.meta; STOPS = cur.stops || []; }
+  else { STOPS = await S.get('ruta-' + FECHA) || []; RUTA = { id: uid(), fecha: FECHA, estado: 'abierta' }; saveStops(); }
   COORDS = await S.get('coords') || {};
   CORR = await S.get('correcciones') || [];
   CONT = await S.get('contactos') || {};
@@ -637,7 +714,7 @@ $('#bMenu').onclick = () => {
   if (!b) { try { const r = await fetch('base.json'); if (r.ok) { b = await r.json(); await S.set('base', b); } } catch (e) {} }
   if (b) base.load(b); else toast('Carga tu base de direcciones desde el menú (☰).', 8000);
   if (window.maplibregl) initMap(); else toast('No se pudo cargar el mapa. Revisa la conexión.');
-  render(); startGPS();
+  await loadPend(); render(); startGPS();
   STOPS.filter(s => s.lat == null && !s.noGeo).forEach(queueGeo);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
