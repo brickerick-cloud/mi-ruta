@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1d2bd8">
+<title>Mi Ruta</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="map" aria-label="Mapa"></div>
+
+<!-- Barra superior: entrada de paradas -->
+<div id="top">
+  <div class="bar">
+    <button id="bMenu" class="ic" aria-label="Menú"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <input id="q" type="text" autocomplete="off" placeholder="34 35 Carrer Tossal 7 Llutxent" aria-label="Añadir parada">
+    <button id="bMic" class="ic" aria-label="Dictar"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    <button id="bCam" class="ic" aria-label="Cámara"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
+  </div>
+  <div id="toast" class="hide" role="status"></div>
+</div>
+
+<!-- Panel inferior: lista de paradas -->
+<section id="sheet" class="collapsed">
+  <div id="grab" aria-label="Mostrar u ocultar lista"><span></span></div>
+  <div class="shead">
+    <div><b id="sCount">0 paradas</b><div id="sSub" class="mut">Añade paradas para empezar</div></div>
+    <div class="hbtn">
+      <button id="bOpt">Optimizar</button>
+      <button id="bGo" class="pri">Empezar</button>
+    </div>
+  </div>
+  <div id="list"></div>
+</section>
+
+<!-- Navegación -->
+<div id="nav" class="hide">
+  <div id="navTop"><div id="navArrow"></div><div><div id="navDist"></div><div id="navTxt"></div></div></div>
+  <div id="navCard">
+    <div id="navStop"></div>
+    <div class="row">
+      <button id="nOk" class="ok">Entregado</button>
+      <button id="nAus" class="warn">Ausente</button>
+    </div>
+    <div class="row">
+      <button id="nSkip">Saltar</button>
+      <button id="nRecenter">Centrar</button>
+      <button id="nExit">Salir</button>
+    </div>
+  </div>
+</div>
+
+<!-- Hojas modales -->
+<div id="modal" class="hide" role="dialog" aria-modal="true"><div id="mbody"></div></div>
+
+<!-- Cámara -->
+<div id="cam" class="hide">
+  <video id="video" playsinline muted></video>
+  <div id="camFrame"></div>
+  <div id="camInfo">Encuadra la etiqueta y pulsa Capturar</div>
+  <div class="camBtns">
+    <button id="camClose">Cerrar</button>
+    <button id="camShot" class="pri">Capturar</button>
+  </div>
+</div>
+
+<div id="fixBanner" class="hide">Toca en el mapa el sitio exacto de la parada <button id="fixCancel">Cancelar</button></div>
+
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
