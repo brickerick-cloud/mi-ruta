@@ -189,12 +189,14 @@ async function runGeo() {
     const r = await geocode(s.dir, s.pob, s.cp);
     const cur = STOPS.find(x => x.id === id); if (!cur) continue;
     if (r) {
+      if (RUTA.optimizada) { RUTA.desfase = (RUTA.desfase || 0) + 1; }
       Object.assign(cur, { lat: r.lat, lon: r.lon, approx: r.approx, pueblo: !!r.pueblo });
       if (cur.ck && !r.pueblo) { COORDS[cur.ck] = { lat: r.lat, lon: r.lon, approx: r.approx, fixed: false }; saveCoords(); }
     } else cur.noGeo = true;
     saveStops(); render();
   }
   geoRunning = false; fitAll();
+  if (RUTA.optimizada && RUTA.desfase) toast(`${RUTA.desfase} paradas se ubicaron después de optimizar y están al final. Pulsa Optimizar otra vez.`, 8000);
 }
 
 // ---------- fijar ubicación ----------
@@ -490,9 +492,18 @@ async function readWithOCR(canvas) {
 
 // ---------- optimizar ----------
 $('#bOpt').onclick = async () => {
+  // esperar a que terminen de ubicarse las paradas: si no, entran al final y desordenan la ruta
+  if (geoRunning || geoQ.length) {
+    const t0 = Date.now();
+    while ((geoRunning || geoQ.length) && Date.now() - t0 < 180000) {
+      toast(`Esperando a ubicar ${geoQ.length + (geoRunning ? 1 : 0)} paradas antes de optimizar…`, 0);
+      await new Promise(r => setTimeout(r, 1000));
+    }
+  }
   const pend = sorted().filter(s => s.estado !== 'ok' && !incOf(s) && ll(s));
   if (pend.length < 2) { toast('Necesito al menos 2 paradas ubicadas.'); return; }
   const start = CFG.iniLL || ME?.p || ll(pend[0]);
+  RUTA.salidaTipo = CFG.iniLL ? 'punto de inicio guardado' : ME?.p ? 'GPS del móvil' : 'primera parada';
   toast('Planificando la ruta por pueblos…', 0);
   const { order } = await planRoute(pend, start, { salto: CFG.salto, saltoMax: CFG.saltoMax });
   const done = sorted().filter(s => s.estado === 'ok' || incOf(s)), sinUbicar = sorted().filter(s => s.estado !== 'ok' && !incOf(s) && !ll(s));
@@ -501,7 +512,7 @@ $('#bOpt').onclick = async () => {
   order.forEach(s => s.pos = k++);
   sinUbicar.forEach(s => s.pos = k++);
   saveStops(); render(); fitAll(); await drawRouteLine();
-  RUTA.salida = start; saveStops();
+  RUTA.salida = start; RUTA.optimizada = Date.now(); RUTA.desfase = 0; saveStops();
   await calcPlan(true);
   const solo = pend.filter(s => s.pueblo).length;
   if (sinUbicar.length || solo) toast(sinUbicar.length ? `${sinUbicar.length} paradas sin ubicar al final: tócalas y usa "Fijar en mapa".` : `${solo} paradas solo ubicadas por pueblo: conviene fijarlas.`, 6000);
@@ -527,7 +538,7 @@ async function calcPlan(show) {
   const towns = [];
   L.forEach((s, i) => {
     const l = lg[i] || { km: 0, min: 0 };
-    km += l.km; drive += l.min; t += l.min * 60000;
+    km += l.km; drive += l.min; t += l.min * 60000; s.legKm = l.km; s.legMin = l.min; s.legAprox = !!l.aprox;
     s.eta = t; const sv = Math.max(1, s.pk.length) * CFG.minPaq; serv += sv; t += sv * 60000;
     const last = towns[towns.length - 1];
     if (!last || last.name !== s.pob) towns.push({ name: s.pob, hop: l.min, hopKm: l.km, n: 1, pk: Math.max(1, s.pk.length), llega: s.eta, sale: t });
@@ -601,6 +612,32 @@ function cuentas(pkPagables, pkIncid, gasoil) {
   // por paquete PAGADO: coste + ganancia = tarifa (1,50 €)
   return { base, ingreso, alq, coste, neto: ingreso - coste, costePk: coste / Math.max(1, base), netoPk: (ingreso - coste) / Math.max(1, base), minimo: base !== pkPagables };
 }
+// Exportar el plan (como el informe de Spoke) para revisarlo
+const VERSION = 'v15';
+async function exportPlan() {
+  const p = RUTA.plan || {}, L = sorted();
+  const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const ubic = s => s.lat == null ? 'sin ubicar' : s.pueblo ? 'solo pueblo' : s.approx ? 'aproximada' : COORDS[s.ck]?.fixed ? 'fijada a mano' : 'exacta';
+  const head = [
+    ['Mi Ruta', VERSION], ['Ruta del', RUTA.fecha], ['Exportado', new Date().toLocaleString('es-ES')],
+    ['Dispositivo', navigator.userAgent], ['Salida usada', RUTA.salidaTipo || ''], ['Salida coord.', (RUTA.salida || []).map(x => x.toFixed(5)).join(' ')],
+    ['Optimizada', RUTA.optimizada ? new Date(RUTA.optimizada).toLocaleString('es-ES') : 'no'], ['Ubicadas tras optimizar', RUTA.desfase || 0],
+    ['Km totales', p.km ? p.km.toFixed(1) : ''], ['Km reparto', p.kmReparto ? p.kmReparto.toFixed(1) : ''], ['Km nave ida/vuelta', `${(p.kmIda || 0).toFixed(1)} / ${(p.kmVuelta || 0).toFixed(1)}`],
+    ['Conducción min', p.drive ? Math.round(p.drive) : ''], ['Entregas min', p.serv ? Math.round(p.serv) : ''], ['Fin estimado', p.fin ? hhmm(new Date(p.fin)) : ''],
+    ['Gasoil L / €', p.litros ? `${p.litros.toFixed(1)} / ${p.eur.toFixed(2)}` : ''], ['Orden de pueblos', (p.towns || []).map(t => t.name).join(' > ')]
+  ].map(r => r.map(q).join(';'));
+  const cols = ['Orden', 'Pueblo', 'Dirección', 'CP', 'Paquetes', 'Tipo', 'Estado', 'Llegada estimada', 'Km desde anterior', 'Min desde anterior', 'Ubicación', 'Lat', 'Lon'];
+  const rows = L.map((s, i) => [i + 1, s.pob, s.dir, s.cp, s.pk.join(' '), s.tipo === 'punto' ? 'punto' : isCom(s) ? 'comercio' : 'vivienda',
+    s.estado || 'pend', s.eta ? hhmm(new Date(s.eta)) : '', s.legKm != null ? s.legKm.toFixed(2) : '', s.legMin != null ? s.legMin.toFixed(1) : '',
+    ubic(s), s.lat?.toFixed(6) ?? '', s.lon?.toFixed(6) ?? ''].map(q).join(';'));
+  const csv = '\ufeff' + head.join('\n') + '\n\n' + cols.map(q).join(';') + '\n' + rows.join('\n');
+  const isIOS = /iPhone|iPad/.test(navigator.userAgent);
+  const name = `plan-${RUTA.fecha}-${isIOS ? 'iphone' : 'android'}-${Date.now().toString().slice(-5)}.csv`;
+  const file = new File([csv], name, { type: 'text/csv' });
+  try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: 'Plan de ruta' }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  toast('Plan descargado: ' + name);
+}
 function showPlan() {
   const p = RUTA.plan; if (!p) { calcPlan(true); return; }
   const cls = m => m > CFG.saltoMax ? 'bad' : m > CFG.salto ? 'mid' : '';
@@ -625,7 +662,9 @@ function showPlan() {
     ${p.towns.map(t => `<tr><td>${esc(t.name)}</td><td class="${cls(t.hop)}">${fmtMin(t.hop)} · ${num(t.hopKm)} km</td><td>${t.pk}</td><td>${hhmm(new Date(t.llega))}</td></tr>`).join('')}
     </tbody></table>
     <p class="mut">Saltos entre pueblos: <span class="mid">más de ${CFG.salto} min</span> · <span class="bad">más de ${CFG.saltoMax} min</span>. El primer tramo es desde donde estás.</p>
-    <div class="row"><button id="plRe">Recalcular</button><button class="pri" id="plOk">Cerrar</button></div>`);
+    <div class="row"><button id="plExp" class="pri">Descargar / compartir plan</button></div>
+    <div class="row"><button id="plRe">Recalcular</button><button id="plOk">Cerrar</button></div>`);
+  $('#plExp').onclick = exportPlan;
   $('#plOk').onclick = closeModal; $('#plRe').onclick = () => { closeModal(); calcPlan(true); };
 }
 
@@ -861,6 +900,7 @@ $('#bMenu').onclick = () => {
     ${PEND_N ? `<button class="opt" data-m="cargar">Cargar ${PEND_N} paradas sin entregar del ${fmtF(PEND_F)}</button>` : ''}
     <button class="opt" data-m="sum">Resumen del día</button>
     <button class="opt" data-m="plan">Plan de la ruta (km, tiempos, gasoil)</button>
+    <button class="opt" data-m="exp2">Descargar / compartir el plan</button>
     <button class="opt" data-m="tabla">Tiempos entre mis pueblos</button>
     <button class="opt" data-m="repo">Repostajes y consumo real</button>
     <button class="opt" data-m="punto">Añadir punto de recogida a la ruta</button>
@@ -934,6 +974,7 @@ $('#bMenu').onclick = () => {
       saveCfg(); if (!$('#toast').textContent.startsWith('No')) toast('Ajustes guardados.'); if (RUTA.plan) calcPlan(false);
     }
     else if (m === 'plan') { closeModal(); showPlan(); }
+    else if (m === 'exp2') { closeModal(); exportPlan(); }
     else if (m === 'repo') { closeModal(); openRepo(); }
     else if (m === 'naveMe' || m === 'iniMe') {
       if (!ME) { toast('Todavía no tengo tu ubicación GPS.'); return; }
