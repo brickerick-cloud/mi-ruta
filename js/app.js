@@ -1,6 +1,6 @@
 import { Base, parseLine, parseLabelText, tnorm } from './match.js';
 import * as S from './store.js';
-import { geocode, optimize, route, instr, distToLine, hav, fmtDist, bearingAt, matrix } from './geo.js';
+import { geocode, optimize, route, instr, distToLine, hav, fmtDist, bearingAt, matrix, townCenter, LEJOS } from './geo.js';
 import { planRoute, legs } from './plan.js';
 
 const $ = s => document.querySelector(s);
@@ -190,7 +190,12 @@ async function runGeo() {
   while (geoQ.length) {
     const id = geoQ.shift(), s = STOPS.find(x => x.id === id);
     if (!s || s.lat != null) continue;
-    const known = COORDS[s.ck];
+    let known = COORDS[s.ck];
+    // una ubicación automática que cae lejos del pueblo se descarta y se vuelve a buscar
+    if (known && !known.fixed) {
+      const c = await townCenter(s.pob, s.cp);
+      if (c && hav([known.lon, known.lat], c) > LEJOS) { delete COORDS[s.ck]; saveCoords(); known = null; }
+    }
     if (known) { Object.assign(s, { lat: known.lat, lon: known.lon, approx: !known.fixed && known.approx }); saveStops(); render(); continue; }
     const r = await geocode(s.dir, s.pob, s.cp);
     const cur = STOPS.find(x => x.id === id); if (!cur) continue;
@@ -637,7 +642,7 @@ function cuentas(pkPagables, pkAsignados, gasoil) {
   return { base, ingreso, alq, coste, neto: ingreso - coste, costePk: coste / Math.max(1, base), netoPk: (ingreso - coste) / Math.max(1, base), minimo: base !== pkPagables };
 }
 // Exportar el plan (como el informe de Spoke) para revisarlo
-const VERSION = 'v19';
+const VERSION = 'v20';
 async function exportPlan() {
   const p = RUTA.plan || {}, L = sorted();
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -936,7 +941,7 @@ $('#bMenu').onclick = () => {
     <button class="opt" data-m="repo">Repostajes y consumo real</button>
     <button class="opt" data-m="punto">Añadir punto de recogida a la ruta</button>
     <button class="opt" data-m="fit">Ver todas las paradas en el mapa</button>
-    <button class="opt" data-m="geo">Ubicar las paradas que faltan</button>
+    <button class="opt" data-m="geo">Revisar la ubicación de las paradas</button>
     <button class="opt" data-m="corrC">Marcar calle cortada en el mapa (${CORR.filter(c => c.tipo === 'cortada').length} guardadas)</button>
     <button class="opt" data-m="corrS">Marcar sentido contrario en el mapa (${CORR.filter(c => c.tipo === 'contraria').length} guardados)</button>
     <h3>Mi jornada</h3>
@@ -987,7 +992,8 @@ $('#bMenu').onclick = () => {
       RUTA = { ...(r.meta || {}), id: r.meta?.id || uid(), estado: 'abierta' }; delete RUTA.plan; delete RUTA.optimizada;
       STOPS = r.stops.map(s => {
         const st = { ...s }, k = COORDS[st.ck];
-        if (k) Object.assign(st, { lat: k.lat, lon: k.lon, approx: !k.fixed && k.approx });
+        if (k?.fixed) Object.assign(st, { lat: k.lat, lon: k.lon, approx: false });
+        else { delete st.lat; delete st.lon; }
         const ct = CONT[st.ck]; if (ct) { st.nom = st.nom || ct.nom || ''; st.tel = st.tel || ct.tel || ''; if (ct.clase) st.clase = ct.clase; }
         return st;
       });
@@ -1009,7 +1015,11 @@ $('#bMenu').onclick = () => {
     if (m === 'sum') showSummary();
     else if (m === 'fit') { closeModal(); fitAll(); }
     else if (m === 'corrC' || m === 'corrS') { closeModal(); $('#sheet').classList.add('collapsed'); startMark(m === 'corrC' ? 'cortada' : 'contraria'); }
-    else if (m === 'geo') { STOPS.filter(s => s.lat == null).forEach(s => { s.noGeo = false; queueGeo(s); }); closeModal(); toast('Ubicando…'); }
+    else if (m === 'geo') {
+      // revisa también las ya ubicadas automáticamente (no las fijadas a mano)
+      STOPS.forEach(s => { if (!COORDS[s.ck]?.fixed && s.tipo !== 'punto') { s.lat = s.lon = null; s.noGeo = false; s.pueblo = false; queueGeo(s); } });
+      saveStops(); render(); closeModal(); toast('Revisando la ubicación de las paradas…');
+    }
     else if (m === 'punto') {
       const i = PUNTOS.findIndex((_, k) => !STOPS.find(s => s.id === 'punto-' + k));
       if (i < 0) { toast('Ya están todos los puntos en la ruta.'); return; }

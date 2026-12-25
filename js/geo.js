@@ -20,27 +20,42 @@ async function nomi(params) {
 }
 
 // dir: "Carrer Tossal, 7", pob: "Llutxent", cp: "46838"
+// Centro de cada pueblo (se pide una vez y se recuerda)
+const CENTROS = {};
+export async function townCenter(pob, cp) {
+  const k = (pob || '') + '|' + (cp || '');
+  if (k in CENTROS) return CENTROS[k];
+  let r = null;
+  for (const t of [{ city: pob, postalcode: cp }, { city: pob }, { postalcode: cp }]) {
+    if (!t.city && !t.postalcode) continue;
+    try { r = await nomi(t); if (r) break; } catch (e) {}
+  }
+  return (CENTROS[k] = r ? [r.lon, r.lat] : null);
+}
+// Distancia máxima razonable de una dirección al centro de su pueblo
+export const LEJOS = 3500;
+
 export async function geocode(dir, pob, cp) {
   const clean = String(dir).replace(/\b(bajo|baix|pta\.?|puerta|piso|esc\.?)\b.*$/i, '').replace(/\s+/g, ' ').trim();
   const m = clean.match(/^(.*?)[, ]+(\d+)\s*[a-z]?\b/i);
   const street = m ? `${m[2]} ${m[1].replace(/,$/, '')}` : clean;
-  const tries = [
+  const tries = clean && clean !== '(sin calle)' ? [
     { street, city: pob, postalcode: cp },
     { street, city: pob },
     { q: `${clean}, ${pob}` },
     { q: `${m ? m[1] : clean}, ${pob}` }
-  ];
+  ] : [];
+  const centro = await townCenter(pob, cp);
   for (let i = 0; i < tries.length; i++) {
     try {
       const r = await nomi(tries[i]);
+      // descartar resultados que caen lejos del pueblo (otra calle con el mismo nombre, un camino rural…)
+      if (r && centro && hav([r.lon, r.lat], centro) > LEJOS) continue;
       if (r) return { ...r, approx: i >= 3 || !r.exact };
     } catch (e) { if (i === 0) await sleep(1500); }
   }
   // último recurso: el centro del pueblo (aproximado, para que entre en la ruta)
-  for (const t of [{ city: pob, postalcode: cp }, { city: pob }, { postalcode: cp }]) {
-    if (!t.city && !t.postalcode) continue;
-    try { const r = await nomi(t); if (r) return { ...r, approx: true, pueblo: true }; } catch (e) {}
-  }
+  if (centro) return { lon: centro[0], lat: centro[1], approx: true, pueblo: true };
   return null;
 }
 
