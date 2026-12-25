@@ -623,14 +623,15 @@ function aplicarRepo() {
 }
 
 // Cuentas del día: cobro por paquete (mínimo garantizado), alquiler prorrateado y gasoil
-function cuentas(pkPagables, pkIncid, gasoil) {
-  const base = pkPagables + pkIncid <= CFG.minPago ? CFG.minPago : pkPagables;
+// Acuerdo con Paack: si sales con MENOS de 80 paquetes asignados, se paga como 80; si no, por entregado
+function cuentas(pkPagables, pkAsignados, gasoil) {
+  const base = pkAsignados < CFG.minPago ? CFG.minPago : pkPagables;
   const ingreso = base * CFG.tarifa, alq = CFG.alquiler / CFG.diasAlq, coste = gasoil + alq;
   // por paquete PAGADO: coste + ganancia = tarifa (1,50 €)
   return { base, ingreso, alq, coste, neto: ingreso - coste, costePk: coste / Math.max(1, base), netoPk: (ingreso - coste) / Math.max(1, base), minimo: base !== pkPagables };
 }
 // Exportar el plan (como el informe de Spoke) para revisarlo
-const VERSION = 'v16';
+const VERSION = 'v17';
 async function exportPlan() {
   const p = RUTA.plan || {}, L = sorted();
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -669,7 +670,7 @@ function showPlan() {
     <p class="mut">Empieza a repartir a las ${hhmm(new Date(p.inicio || Date.now()))} desde: ${esc(RUTA.salidaTipo || '')}.</p>
     <p class="mut">${p.paradas} paradas · ${p.pk} paquetes · conducción ${fmtMin(p.drive)} · entregas ${fmtMin(p.serv)} (${CFG.minPaq} min/paquete)${p.aprox ? ' · algunos tramos estimados sin conexión' : ''}</p>
     ${p.kmIda || p.kmVuelta ? `<p class="mut">Km: nave → inicio ${num(p.kmIda)} · reparto ${num(p.kmReparto)}${p.kmVuelta ? ' · vuelta a la nave ' + num(p.kmVuelta) : ''}</p>` : `<p class="mut">Sin nave configurada: solo cuenta los km del reparto. Configúrala en ☰ → Mi jornada.</p>`}
-    ${(() => { const c = cuentas(p.pk, 0, p.eur); return `<h3>Cuentas estimadas del día</h3>
+    ${(() => { const c = cuentas(p.pk, p.pk, p.eur); return `<h3>Cuentas estimadas del día</h3>
     <table class="plan"><tbody>
       <tr><td>Cobro (${c.base} paq. × ${num(CFG.tarifa, 2)} €)${c.minimo ? ' · mínimo garantizado' : ''}</td><td class="r"><b>${num(c.ingreso, 2)} €</b></td></tr>
       <tr><td>Gasoil (${num(p.litros)} L × ${num(CFG.precio, 3)} €${CFG.modoGas === 'dia' ? ', tu consumo real por día' : ''})</td><td class="r">− ${num(p.eur, 2)} €</td></tr>
@@ -894,10 +895,11 @@ function showSummary() {
     ${(() => {
       const ent = n.filter(s => s.estado === 'ok').reduce((a, s) => a + Math.max(1, s.pk.length), 0);
       const inc = n.filter(s => incOf(s) && !s.estado?.startsWith('aus-p')).reduce((a, s) => a + Math.max(1, s.pk.length), 0);
-      const gas = RUTA.plan?.eur || gasDia(0).eur, c = cuentas(ent, inc, gas);
+      const asig = n.reduce((a, s) => a + Math.max(1, s.pk.length), 0);
+      const gas = RUTA.plan?.eur || gasDia(0).eur, c = cuentas(ent, asig, gas);
       return `<h3>Cuentas del día</h3><table class="plan"><tbody>
         <tr><td>Paquetes entregados · con incidencia</td><td class="r">${ent} · ${inc}</td></tr>
-        <tr><td>Cobro${c.minimo ? ` (mínimo ${CFG.minPago} paq.)` : ''}</td><td class="r"><b>${num(c.ingreso, 2)} €</b></td></tr>
+        <tr><td>Cobro${c.minimo ? ` (mínimo ${CFG.minPago} paq.: saliste con ${asig} asignados)` : ''}</td><td class="r"><b>${num(c.ingreso, 2)} €</b></td></tr>
         <tr><td>Gasoil${CFG.modoGas === 'dia' ? ` (${num(CFG.litrosDia)} L/día real)` : RUTA.plan ? ' (según el plan)' : ''}</td><td class="r">− ${num(gas, 2)} €</td></tr>
         <tr><td>Alquiler furgoneta (día)</td><td class="r">− ${num(c.alq, 2)} €</td></tr>
         <tr><td><b>Te queda</b></td><td class="r"><b class="${c.neto < 0 ? 'bad' : 'good'}">${num(c.neto, 2)} €</b></td></tr>
@@ -936,7 +938,7 @@ $('#bMenu').onclick = () => {
     <div class="mut">${CFG.iniLL ? 'Guardado ✓' : 'Sin guardar'}</div>
     <label>Hora a la que empiezas a repartir</label><input id="kHora" type="time" value="${esc(CFG.horaIni)}">
     <label><input type="checkbox" id="kVNave" ${CFG.volverNave ? 'checked' : ''} style="width:auto;min-height:0"> Contar la vuelta a la nave al terminar</label>
-    <div class="row" style="margin-top:0"><div><label>Cobro €/paquete</label><input id="kTar" inputmode="decimal" value="${CFG.tarifa}"></div><div><label>Mínimo paquetes pagados</label><input id="kMinP" inputmode="numeric" value="${CFG.minPago}"></div></div>
+    <div class="row" style="margin-top:0"><div><label>Cobro €/paquete</label><input id="kTar" inputmode="decimal" value="${CFG.tarifa}"></div><div><label>Mínimo pagado si salgo con menos de</label><input id="kMinP" inputmode="numeric" value="${CFG.minPago}"></div></div>
     <div class="row" style="margin-top:0"><div><label>Alquiler furgoneta €</label><input id="kAlq" inputmode="decimal" value="${CFG.alquiler}"></div><div><label>por cada (días)</label><input id="kDias" inputmode="numeric" value="${CFG.diasAlq}"></div></div>
     <p class="mut">"Aquí" guarda tu posición GPS actual como ese punto. Pulsa Guardar ajustes al terminar.</p>
     <label>Cargar o actualizar la base de direcciones (archivo base.json o base.txt)</label><input type="file" id="fBase">
