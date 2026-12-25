@@ -920,7 +920,7 @@ function showSummary() {
 
 // ---------- menú ----------
 $('#bMenu').onclick = () => {
-  openModal(`<h2>Mi Ruta</h2>
+  openModal(`<h2>Mi Ruta <span class="mut">${VERSION}</span></h2>
     <p class="mut">Base: ${base.list.length} direcciones · ${Object.keys(COORDS).length} ubicadas · ${Object.keys(CONT).length} contactos</p>
     <p class="mut">Ruta del ${fmtF(RUTA.fecha)} · ${RUTA.estado === 'cerrada' ? 'finalizada' : 'en curso'}</p>
     <div class="row"><button class="pri" data-m="nueva">Nueva ruta</button><button class="warn" data-m="fin" ${RUTA.estado === 'cerrada' ? 'disabled' : ''}>Finalizar ruta</button></div>
