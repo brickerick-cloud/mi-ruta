@@ -88,17 +88,23 @@ function initMap() {
 }
 function drawMarkers() {
   if (!map) return;
-  const L = sorted(), seen = new Set();
+  const L = sorted(), seen = new Set(), dup = {};
   L.forEach((s, i) => {
     const p = ll(s); if (!p) return; seen.add(s.id);
-    const cls = `mk ${kindCls(s)} ${stateCls(s)} ${s.approx ? 'approx' : ''} ${navStop?.id === s.id ? 'cur' : ''}`;
+    const cls = `mk ${kindCls(s)} ${stateCls(s)} ${s.approx || s.pueblo ? 'approx' : ''} ${navStop?.id === s.id ? 'cur' : ''}`;
     let m = MK[s.id];
     if (!m) {
-      const el = document.createElement('div');
+      // el elemento raíz es de MapLibre (lleva su posición); el aspecto va en un hijo
+      const el = document.createElement('div'), inner = document.createElement('div');
+      el.appendChild(inner);
       el.addEventListener('click', ev => { ev.stopPropagation(); openStop(s.id); });
       m = MK[s.id] = new maplibregl.Marker({ element: el }).setLngLat(p).addTo(map);
     }
-    m.setLngLat(p); const el = m.getElement(); el.className = cls; el.textContent = i + 1;
+    // paradas en el mismo punto (p. ej. "solo pueblo"): se abren en círculo para poder verlas
+    const k = p[0].toFixed(5) + ',' + p[1].toFixed(5), n = dup[k] = (dup[k] || 0) + 1;
+    const ang = n * 2.4, r = n > 1 ? 9 + 3 * Math.sqrt(n) : 0;
+    m.setLngLat(p).setOffset([Math.round(Math.cos(ang) * r * 1.6), Math.round(Math.sin(ang) * r * 1.6)]);
+    const inner = m.getElement().firstChild; inner.className = cls; inner.textContent = i + 1;
   });
   for (const id of Object.keys(MK)) if (!seen.has(id)) { MK[id].remove(); delete MK[id]; }
 }
@@ -631,7 +637,7 @@ function cuentas(pkPagables, pkAsignados, gasoil) {
   return { base, ingreso, alq, coste, neto: ingreso - coste, costePk: coste / Math.max(1, base), netoPk: (ingreso - coste) / Math.max(1, base), minimo: base !== pkPagables };
 }
 // Exportar el plan (como el informe de Spoke) para revisarlo
-const VERSION = 'v17';
+const VERSION = 'v18';
 async function exportPlan() {
   const p = RUTA.plan || {}, L = sorted();
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
