@@ -637,7 +637,7 @@ function cuentas(pkPagables, pkAsignados, gasoil) {
   return { base, ingreso, alq, coste, neto: ingreso - coste, costePk: coste / Math.max(1, base), netoPk: (ingreso - coste) / Math.max(1, base), minimo: base !== pkPagables };
 }
 // Exportar el plan (como el informe de Spoke) para revisarlo
-const VERSION = 'v18';
+const VERSION = 'v19';
 async function exportPlan() {
   const p = RUTA.plan || {}, L = sorted();
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -925,6 +925,10 @@ $('#bMenu').onclick = () => {
     <p class="mut">Ruta del ${fmtF(RUTA.fecha)} · ${RUTA.estado === 'cerrada' ? 'finalizada' : 'en curso'}</p>
     <div class="row"><button class="pri" data-m="nueva">Nueva ruta</button><button class="warn" data-m="fin" ${RUTA.estado === 'cerrada' ? 'disabled' : ''}>Finalizar ruta</button></div>
     ${PEND_N ? `<button class="opt" data-m="cargar">Cargar ${PEND_N} paradas sin entregar del ${fmtF(PEND_F)}</button>` : ''}
+    <h3>Cargar archivo</h3>
+    <div class="row" style="margin-top:0"><button data-m="ldBase">Base de clientes</button><button data-m="ldRuta" class="pri">Ruta del día</button></div>
+    <p class="mut">Base de clientes: actualiza tus direcciones (base.txt) y no toca la ruta. Ruta del día: carga las paradas de un día (p. ej. prueba-14dic) y no toca tu base.</p>
+    <input type="file" id="fBase" class="hide"><input type="file" id="fRuta" class="hide">
     <button class="opt" data-m="sum">Resumen del día</button>
     <button class="opt" data-m="plan">Plan de la ruta (km, tiempos, gasoil)</button>
     <button class="opt" data-m="exp2">Descargar / compartir el plan</button>
@@ -947,7 +951,6 @@ $('#bMenu').onclick = () => {
     <div class="row" style="margin-top:0"><div><label>Cobro €/paquete</label><input id="kTar" inputmode="decimal" value="${CFG.tarifa}"></div><div><label>Mínimo pagado si salgo con menos de</label><input id="kMinP" inputmode="numeric" value="${CFG.minPago}"></div></div>
     <div class="row" style="margin-top:0"><div><label>Alquiler furgoneta €</label><input id="kAlq" inputmode="decimal" value="${CFG.alquiler}"></div><div><label>por cada (días)</label><input id="kDias" inputmode="numeric" value="${CFG.diasAlq}"></div></div>
     <p class="mut">"Aquí" guarda tu posición GPS actual como ese punto. Pulsa Guardar ajustes al terminar.</p>
-    <label>Cargar o actualizar la base de direcciones (archivo base.json o base.txt)</label><input type="file" id="fBase">
     <label>Clave de Claude para leer etiquetas mejor (opcional)</label><input id="kApi" type="password" value="${esc(CFG.apiKey)}" placeholder="sk-ant-…">
     <label><input type="checkbox" id="kVoz" ${CFG.voz ? 'checked' : ''} style="width:auto;min-height:0"> Indicaciones por voz</label>
     <label><input type="checkbox" id="kVolver" ${CFG.volver ? 'checked' : ''} style="width:auto;min-height:0"> Volver al punto de salida al terminar</label>
@@ -957,12 +960,44 @@ $('#bMenu').onclick = () => {
     <div class="row" style="margin-top:0"><div><label>Litros por día de reparto</label><input id="kLD" inputmode="decimal" value="${CFG.litrosDia}"></div></div>
     <div class="row" style="margin-top:0"><div><label>Salto ideal entre pueblos (min)</label><input id="kS1" inputmode="numeric" value="${CFG.salto}"></div><div><label>Salto máximo (min)</label><input id="kS2" inputmode="numeric" value="${CFG.saltoMax}"></div></div>
     <div class="row"><button data-m="saveCfg" class="pri">Guardar ajustes</button></div>
-    <label>Copia de seguridad (todo lo guardado en el móvil)</label>
+    <label>Copia de seguridad completa (todo lo guardado en el móvil: base, ruta, ubicaciones, contactos y ajustes)</label>
     <div class="row"><button data-m="exp">Descargar copia</button><button data-m="impBtn">Restaurar copia</button></div><input type="file" id="fBak" class="hide">`);
   $('#fBase').onchange = async e => {
-    const f = e.target.files[0]; if (!f) return;
-    try { const j = JSON.parse(await f.text()); if (!j.c) throw 0; await S.set('base', j); base.load(j); toast(`Base cargada: ${base.list.length} direcciones.`); closeModal(); }
-    catch (err) { toast('Ese archivo no es una base válida.'); }
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    let j; try { j = JSON.parse(await f.text()); } catch (err) { toast('No puedo leer ese archivo.'); return; }
+    if (j['ruta-actual']) { toast('Ese archivo es una RUTA, no una base. Usa el botón "Ruta del día".', 6000); return; }
+    if (!j.c) { toast('Ese archivo no es una base de clientes.'); return; }
+    const antes = base.list.length;
+    await S.set('base', j); base.load(j); closeModal();
+    toast(`Base de clientes actualizada: ${base.list.length} direcciones (antes ${antes}). Tu ruta no se ha tocado.`, 6000);
+  };
+  $('#fRuta').onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    let j; try { j = JSON.parse(await f.text()); } catch (err) { toast('No puedo leer ese archivo.'); return; }
+    if (j.c) { toast('Ese archivo es una BASE de clientes. Usa el botón "Base de clientes".', 6000); return; }
+    const r = j['ruta-actual']; if (!r?.stops) { toast('Ese archivo no es una ruta.'); return; }
+    const actuales = STOPS.filter(s => s.tipo !== 'punto').length;
+    openModal(`<h2>Cargar ruta del ${fmtF(r.meta?.fecha || '')}</h2>
+      <p><b>${r.stops.length}</b> paradas · ${r.stops.reduce((a, s) => a + (s.pk?.length || 0), 0)} paquetes.</p>
+      ${actuales ? `<div class="alert">Sustituye la ruta que tienes ahora (${actuales} paradas). Si es una ruta real que no has terminado, finalízala antes.</div>` : ''}
+      <p class="mut">Tu base de clientes, las ubicaciones fijadas y los contactos no se tocan.</p>
+      <div class="row"><button class="pri" id="lrOk">Cargar ruta</button><button id="lrNo">Cancelar</button></div>`);
+    $('#lrNo').onclick = closeModal;
+    $('#lrOk').onclick = () => {
+      RUTA = { ...(r.meta || {}), id: r.meta?.id || uid(), estado: 'abierta' }; delete RUTA.plan; delete RUTA.optimizada;
+      STOPS = r.stops.map(s => {
+        const st = { ...s }, k = COORDS[st.ck];
+        if (k) Object.assign(st, { lat: k.lat, lon: k.lon, approx: !k.fixed && k.approx });
+        const ct = CONT[st.ck]; if (ct) { st.nom = st.nom || ct.nom || ''; st.tel = st.tel || ct.tel || ''; if (ct.clase) st.clase = ct.clase; }
+        return st;
+      });
+      Object.values(MK).forEach(m => m.remove()); MK = {};
+      map?.getSource('ruta')?.setData({ type: 'FeatureCollection', features: [] });
+      saveStops(); closeModal(); render(); fitAll();
+      STOPS.filter(s => s.lat == null).forEach(queueGeo);
+      const falta = STOPS.filter(s => s.lat == null).length;
+      toast(falta ? `Ruta cargada. Ubicando ${falta} paradas en el mapa; espera a que terminen antes de optimizar.` : 'Ruta cargada.', 7000);
+    };
   };
   $('#fBak').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
@@ -1015,6 +1050,8 @@ $('#bMenu').onclick = () => {
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `mi-ruta-copia-${FECHA}.json`; a.click();
     }
     else if (m === 'impBtn') $('#fBak').click();
+    else if (m === 'ldBase') $('#fBase').click();
+    else if (m === 'ldRuta') $('#fRuta').click();
     else if (m === 'nueva') nuevaRuta();
     else if (m === 'fin') finalizarRuta();
     else if (m === 'cargar') { closeModal(); if (RUTA.estado === 'cerrada') nuevaRuta(); else cargarPendientes(); }
