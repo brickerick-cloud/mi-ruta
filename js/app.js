@@ -650,8 +650,8 @@ async function exportPlan() {
     ['Conducción min', p.drive ? Math.round(p.drive) : ''], ['Entregas min', p.serv ? Math.round(p.serv) : ''], ['Fin estimado', p.fin ? hhmm(new Date(p.fin)) : ''],
     ['Gasoil L / €', p.litros ? `${p.litros.toFixed(1)} / ${p.eur.toFixed(2)}` : ''], ['Orden de pueblos', (p.towns || []).map(t => t.name).join(' > ')]
   ].map(r => r.map(q).join(';'));
-  const cols = ['Orden', 'Pueblo', 'Dirección', 'CP', 'Paquetes', 'Tipo', 'Estado', 'Llegada estimada', 'Km desde anterior', 'Min desde anterior', 'Ubicación', 'Lat', 'Lon'];
-  const rows = L.map((s, i) => [i + 1, s.pob, s.dir, s.cp, s.pk.join(' '), s.tipo === 'punto' ? 'punto' : isCom(s) ? 'comercio' : 'vivienda',
+  const cols = ['Orden', 'Orden Spoke', 'Pueblo', 'Dirección', 'CP', 'Paquetes', 'Tipo', 'Estado', 'Llegada estimada', 'Km desde anterior', 'Min desde anterior', 'Ubicación', 'Lat', 'Lon'];
+  const rows = L.map((s, i) => [i + 1, s.ordenSpoke ?? '', s.pob, s.dir, s.cp, s.pk.join(' '), s.tipo === 'punto' ? 'punto' : isCom(s) ? 'comercio' : 'vivienda',
     s.estado || 'pend', s.eta ? hhmm(new Date(s.eta)) : '', s.legKm != null ? s.legKm.toFixed(2) : '', s.legMin != null ? s.legMin.toFixed(1) : '',
     ubic(s), s.lat?.toFixed(6) ?? '', s.lon?.toFixed(6) ?? ''].map(q).join(';'));
   const csv = '\ufeff' + head.join('\n') + '\n\n' + cols.map(q).join(';') + '\n' + rows.join('\n');
